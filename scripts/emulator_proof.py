@@ -444,7 +444,8 @@ def import_file(filename, shot_prefix):
             break
         scroll_down(1)
         time.sleep(2)
-    tap_text(filename, timeout=120, exact=True)
+    # Last occurrence: the picker search field also shows the name.
+    tap_text(filename, timeout=120, exact=True, occurrence=-1)
     time.sleep(8)
     screenshot(shot_prefix + "-after-import")
 
