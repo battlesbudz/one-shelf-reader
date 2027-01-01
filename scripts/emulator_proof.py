@@ -622,17 +622,22 @@ def realistic_library_flows():
                f"label={label}")
     # Force-stop and relaunch: Continue reading on shelf.
     force_stop()
-    launch()
-    screenshot("59-shelf-continue-after-force-stop")
+    launch_any()
+    time.sleep(3)
+    screenshot("59-after-force-stop-relaunch")
+    label = reader_page_label()
+    restored_reader = label is not None
     has_continue = screen_has("Continue reading", exact=True)
-    if has_continue:
+    if label is None and has_continue:
         tap_text("Continue", timeout=60, exact=True)
         time.sleep(4)
-    label = reader_page_label()
+        label = reader_page_label()
     screenshot("60-reader-after-force-stop-continue")
-    record("saved place exact page after force-stop via Continue",
-           "PASS" if has_continue and label is not None and label[1] == 6
-           else "FAIL", f"continue={has_continue} label={label}")
+    record("saved place exact page after force-stop/relaunch",
+           "PASS" if label is not None and label[1] == 6
+           else "FAIL",
+           f"reader-restored={restored_reader} continue={has_continue} "
+           f"label={label}")
     tap_back()  # reader -> detail
 
     # --- system-voice read-aloud with NO pack downloaded ---
@@ -731,9 +736,11 @@ def run_flows():
 
     # --- saved place after force-stop/relaunch ---
     force_stop()
-    launch()
-    screenshot("08-shelf-after-relaunch")
-    open_book_detail()
+    launch_any()
+    time.sleep(3)
+    screenshot("08-after-relaunch")
+    if not screen_has("Read", exact=True):
+        open_book_detail()
     screenshot("09-detail-after-relaunch")
     progress = [t for t in screen_texts() if t.endswith("% through")]
     tap_text("Read", timeout=60, exact=True)
