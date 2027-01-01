@@ -14,10 +14,13 @@ android {
 // in sandboxes where IPv6 loopback greeting breaks.
 tasks.withType<Test> {
     jvmArgs("-Djava.net.preferIPv4Stack=true")
-    // Robolectric runtime artifacts come from the local prefetched mirror.
-    systemProperty("robolectric.offline", "true")
-    systemProperty("robolectric.dependency.dir",
-        rootProject.projectDir.absolutePath + "/.gradle-home/robolectric-deps")
+    // Robolectric runtime artifacts come from a local prefetched mirror
+    // when present (offline dev sandbox); elsewhere (CI) fetch normally.
+    val robolectricDeps = rootProject.projectDir.resolve(".gradle-home/robolectric-deps")
+    if (robolectricDeps.isDirectory) {
+        systemProperty("robolectric.offline", "true")
+        systemProperty("robolectric.dependency.dir", robolectricDeps.absolutePath)
+    }
 }
 
 dependencies {
