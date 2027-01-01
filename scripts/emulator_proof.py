@@ -19,7 +19,21 @@ import time
 import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ADB = os.path.expanduser("~/android-sdk/platform-tools/adb")
+def _find_adb():
+    import shutil
+    found = shutil.which("adb")
+    if found:
+        return found
+    for root in (os.environ.get("ANDROID_HOME"), os.environ.get("ANDROID_SDK_ROOT"),
+                 os.path.expanduser("~/android-sdk")):
+        if root:
+            candidate = os.path.join(root, "platform-tools", "adb")
+            if os.path.isfile(candidate):
+                return candidate
+    return "adb"
+
+
+ADB = _find_adb()
 PKG = "com.oneshelf.reader"
 SHOTS = os.path.join(ROOT, "evidence", "emulator-screenshots")
 VIDEO = os.path.join(ROOT, "evidence", "video")
