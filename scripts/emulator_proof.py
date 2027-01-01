@@ -451,7 +451,9 @@ def import_file(filename, shot_prefix):
 
 
 def open_book_detail(title="The Clockwork Harbor"):
-    tap_text(title, timeout=90, exact=True, occurrence=0, scroll=True)
+    # Last occurrence: the Continue-reading card repeats the title and
+    # tapping it jumps straight into the reader, not the detail page.
+    tap_text(title, timeout=90, exact=True, occurrence=-1, scroll=True)
     time.sleep(3)
 
 
@@ -988,7 +990,7 @@ def run_flows():
            "borrowed label shown on shelf entry")
     nodes = [n for n in ui_nodes() if "Harry Potter" in n["text"]]
     if nodes:
-        tap_node(nodes[0], settle=3)
+        tap_node(nodes[-1], settle=3)
     screenshot("72-borrowed-detail-routes")
     record("borrowed detail shows both honest routes",
            "PASS" if screen_has("Read online in One Shelf", exact=True)
