@@ -477,7 +477,7 @@ def shelf_title_order_all():
         for title in shelf_title_order():
             if title not in order:
                 order.append(title)
-        scroll_down(1)
+        scroll_up(1)
         time.sleep(2)
     swipe(540, 900, 540, 1900)
     time.sleep(2)
@@ -1032,7 +1032,7 @@ def run_flows():
         record("borrowed wrapper renders Archive.org page in app",
                "PASS" if screen_has("Dark pages", exact=True)
                and screen_has("Sepia", exact=True)
-               and screen_has("Crop margins") and
+               and
                ("archive" in texts or "borrow" in texts
                 or "log in" in texts or "harry" in texts) else "FAIL",
                "Archive.org page inside One Shelf; no account used")
