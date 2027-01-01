@@ -138,7 +138,7 @@ fun BorrowedReaderScreen(book: Book, onBack: () -> Unit,
     // Auto-hide our chrome; a small Controls button brings it back.
     LaunchedEffect(chromeVisible, loading) {
         if (chromeVisible && !loading && !startAtDetails) {
-            delay(6_000)
+            delay(15_000)
             chromeVisible = false
         }
     }

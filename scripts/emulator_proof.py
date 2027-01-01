@@ -471,6 +471,21 @@ KNOWN_TITLES = ["The Clockwork Harbor", "The Long Voyage", "Zebra Tales",
                 "Pride and Prejudice", "winter_orchard_final_v2",
                 "Harbor Charts"]
 
+def shelf_title_order_all():
+    order = []
+    for _ in range(4):
+        for title in shelf_title_order():
+            if title not in order:
+                order.append(title)
+        scroll_down(1)
+        time.sleep(2)
+    swipe(540, 900, 540, 1900)
+    time.sleep(2)
+    swipe(540, 900, 540, 1900)
+    time.sleep(2)
+    return order
+
+
 def shelf_title_order():
     """Visible shelf titles in reading order (last occurrence wins, so
     the Continue-reading card duplicate does not corrupt order)."""
@@ -529,7 +544,7 @@ def realistic_library_flows():
     tap_text("Title", timeout=60, exact=True)
     time.sleep(3)
     screenshot("49-shelf-sort-title")
-    title_order = shelf_title_order()
+    title_order = shelf_title_order_all()
     record("shelf sort by title reorders library",
            "PASS" if title_order == [
                "The Clockwork Harbor", "The Long Voyage",
@@ -541,7 +556,7 @@ def realistic_library_flows():
     swipe(540, 900, 540, 1900)
     time.sleep(2)
     screenshot("50-shelf-sort-author")
-    author_order = shelf_title_order()
+    author_order = shelf_title_order_all()
     record("shelf sort by author (surname, unknown last)",
            "PASS" if author_order == [
                "Pride and Prejudice", "The Long Voyage",
@@ -555,7 +570,7 @@ def realistic_library_flows():
     swipe(540, 900, 540, 1900)
     time.sleep(2)
     screenshot("50b-shelf-sort-recent")
-    recent_order = shelf_title_order()
+    recent_order = shelf_title_order_all()
     record("shelf sort by recent (newest import first)",
            "PASS" if recent_order[:1] == ["winter_orchard_final_v2"]
            else "FAIL", f"order={recent_order}")

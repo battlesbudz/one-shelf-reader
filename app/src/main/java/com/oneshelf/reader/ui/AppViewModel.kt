@@ -59,7 +59,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun importBytesBlocking(filename: String, bytes: ByteArray, sourceUri: String): String {
         val app = getApplication<Application>()
         val parsed = Importer.import(filename, bytes, sourceUri)
-        val book = parsed.book ?: return parsed.failureReason ?: "That file could not be read."
+        val parsedBook = parsed.book ?: return parsed.failureReason ?: "That file could not be read."
+        // Stamp import time: Recent sort is newest-first, and the
+        // parser leaves addedAt at 0.
+        val book = if (parsedBook.addedAt == 0L)
+            parsedBook.copy(addedAt = System.currentTimeMillis())
+        else parsedBook
         // Copy the file into app storage so it works offline forever.
         val dir = File(app.filesDir, "books").apply { mkdirs() }
         val ext = filename.substringAfterLast('.', "bin").lowercase()
