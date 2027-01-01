@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>New Releases</title>
+    <item>
+      <title>Chapter One &amp; Counting</title>
+      <dc:creator>Marina Vale</dc:creator>
+      <description><![CDATA[<p>The tide bell rings.</p>]]></description>
+      <link>https://example.org/books/clockwork-harbor</link>
+      <enclosure url="https://example.org/audio/chapter-one.mp3" type="audio/mpeg" length="123456"/>
+    </item>
+    <item>
+      <title>Winter Orchard</title>
+      <author>tom@example.org (Tom Rey)</author>
+      <description>A quiet novel.</description>
+      <link>https://example.org/books/winter-orchard</link>
+    </item>
+  </channel>
+</rss>

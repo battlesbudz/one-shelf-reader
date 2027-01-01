@@ -1,0 +1,93 @@
+name: Emulator proof
+
+# Live emulator proof: build the APK, boot an Android emulator, install,
+# drive the real UI with scripts/emulator_proof.py, and upload live
+# screenshots, screen recording, logcat, and per-flow results.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  emulator-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle 8.14.3
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Fetch speech engine AAR (publisher release, checksum-verified)
+        run: |
+          mkdir -p libs
+          curl -fL -o libs/sherpa-onnx-static-link-onnxruntime-1.13.8.aar \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-static-link-onnxruntime-1.13.8.aar
+          echo "b22c3fc1b6a45666d28892bb2f7694beeb77a8362d7ebd77c1a5431ec9435471  libs/sherpa-onnx-static-link-onnxruntime-1.13.8.aar" \
+            | sha256sum -c -
+
+      - name: Unit tests
+        run: gradle :app:testDebugUnitTest --console=plain
+
+      - name: Build shipping APK (arm64-v8a)
+        run: |
+          gradle :app:assembleDebug --console=plain
+          cp app/build/outputs/apk/debug/app-debug.apk one-shelf-debug.apk
+          sha256sum one-shelf-debug.apk
+          ls -la one-shelf-debug.apk
+
+      - name: Build emulator APK variant (arm64-v8a + x86_64)
+        # Same app code and features; extra ABI only so the x86_64
+        # emulator can load the native speech engine if ARM translation
+        # is unavailable. Disclosed in the proof report.
+        run: |
+          gradle :app:assembleDebug -Poneshelf.abis=arm64-v8a,x86_64 --console=plain
+          cp app/build/outputs/apk/debug/app-debug.apk one-shelf-emulator.apk
+          sha256sum one-shelf-emulator.apk
+          ls -la one-shelf-emulator.apk
+
+      - name: Emulator live proof
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          heap-size: 512M
+          disk-size: 8192M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none
+          disable-animations: true
+          script: |
+            adb shell getprop ro.build.version.release
+            adb shell getprop ro.product.cpu.abilist
+            python3 scripts/emulator_proof.py "$GITHUB_WORKSPACE/one-shelf-emulator.apk"
+
+      - name: Upload proof artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-proof
+          path: |
+            evidence/emulator-screenshots/
+            evidence/video/emulator-live.mp4
+            evidence/emulator-logcat.txt
+            evidence/emulator-proof-results.txt
+            one-shelf-debug.apk
+            one-shelf-emulator.apk
+          if-no-files-found: warn

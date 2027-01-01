@@ -1,0 +1,1 @@
+{"version":1,"sources":[{"id":"builtin-gutenberg","name":"Project Gutenberg","kind":"BUILTIN","url":"https://gutendex.com/books/","enabled":true,"order":0,"builtinKey":"gutenberg"},{"id":"custom-my-library","name":"My Library","kind":"OPDS","url":"https://example.org/opds","enabled":true,"order":1,"builtinKey":null}]}

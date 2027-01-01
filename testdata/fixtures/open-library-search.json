@@ -1,0 +1,42 @@
+{
+  "numFound": 5,
+  "docs": [
+    {
+      "key": "/works/OL66554W",
+      "title": "Pride and Prejudice",
+      "author_name": ["Jane Austen"],
+      "cover_i": 8234567,
+      "ia": ["prideprejudice00aust"],
+      "ebook_access": "public",
+      "first_sentence": ["It is a truth universally acknowledged."]
+    },
+    {
+      "key": "/works/OL123W",
+      "title": "A Modern Novel",
+      "author_name": ["Modern Author"],
+      "ia": ["modernnovel00auth"],
+      "ebook_access": "borrowable",
+      "lending_edition_s": "OL999M",
+      "lending_identifier_s": "modernnovel00auth"
+    },
+    {
+      "key": "/works/OL456W",
+      "title": "Restricted Text",
+      "author_name": ["Some Author"],
+      "ia": ["restricted00auth"],
+      "ebook_access": "printdisabled"
+    },
+    {
+      "key": "/works/OL789W",
+      "title": "Mystery Access",
+      "author_name": ["Unknown Author"],
+      "ia": ["mystery00auth"]
+    },
+    {
+      "key": "/works/OL000W",
+      "title": "Catalog Only",
+      "author_name": ["No Ebook"],
+      "ebook_access": "no_ebook"
+    }
+  ]
+}

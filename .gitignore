@@ -1,0 +1,12 @@
+.gradle/
+.gradle-home/
+.gradle-home2/
+.kotlin/
+build/
+app/build/
+local.properties
+evidence/
+STATUS.md
+codex-tasks/
+*.apk
+libs/*.aar

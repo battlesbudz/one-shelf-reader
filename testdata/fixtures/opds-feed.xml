@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog">
+  <title>Standard Ebooks</title>
+  <link rel="search" type="application/opensearchdescription+xml"
+        href="/feeds/opds/search?query={searchTerms}"/>
+  <link rel="next" type="application/atom+xml;profile=opds-catalog;kind=acquisition"
+        href="/feeds/opds?page=2"/>
+  <entry>
+    <title>Pride and Prejudice</title>
+    <author><name>Jane Austen</name></author>
+    <summary>A comedy of manners &amp; marriage.</summary>
+    <link rel="http://opds-spec.org/image" type="image/jpeg" href="/covers/pride.jpg"/>
+    <link rel="http://opds-spec.org/acquisition" type="application/pdf"
+          href="/ebooks/jane-austen/pride-and-prejudice/downloads/pride.pdf"/>
+    <link rel="http://opds-spec.org/acquisition/open-access" type="application/epub+zip"
+          href="/ebooks/jane-austen/pride-and-prejudice/downloads/pride.epub"/>
+  </entry>
+  <entry>
+    <title>The Borrowed Book</title>
+    <author><name>Modern Author</name></author>
+    <summary>Loan only.</summary>
+    <link rel="http://opds-spec.org/acquisition/borrow" type="application/epub+zip"
+          href="https://library.example.org/borrow/123"/>
+  </entry>
+  <entry>
+    <title>Browse by Author</title>
+    <link rel="subsection" type="application/atom+xml;profile=opds-catalog;kind=navigation"
+          href="/feeds/opds/authors"/>
+  </entry>
+</feed>

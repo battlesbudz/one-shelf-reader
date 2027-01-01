@@ -1,0 +1,13 @@
+{
+  "books": [
+    {
+      "id": "123",
+      "title": "Emma",
+      "description": "<p>Emma Woodhouse, handsome, clever, and rich.</p>",
+      "url_librivox": "https://librivox.org/emma-by-jane-austen/",
+      "url_zip_file": "https://archive.org/download/emma_123/emma_123_mp3.zip",
+      "coverart_jpg": "https://librivox.org/covers/emma.jpg",
+      "authors": [{"id": "1", "first_name": "Jane", "last_name": "Austen"}]
+    }
+  ]
+}
