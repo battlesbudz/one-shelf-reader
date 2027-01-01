@@ -23,10 +23,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val message = MutableStateFlow<String?>(null)
     val pairPrompt = MutableStateFlow<PairPrompt?>(null)
 
+    // One save at a time, in order, so an older state can never land
+    // after a newer one.
+    private val saveDispatcher = Dispatchers.IO.limitedParallelism(1)
+
     private fun update(transform: (LibraryState) -> LibraryState) {
         val next = transform(_state.value)
         _state.value = next
-        viewModelScope.launch(Dispatchers.IO) { store.save(next) }
+        viewModelScope.launch(saveDispatcher) { store.save(next) }
     }
 
     fun book(id: String): Book? =
