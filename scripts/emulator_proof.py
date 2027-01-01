@@ -139,11 +139,28 @@ def check_recorder():
         RECORDER.rotate_if_needed()
 
 
+def handle_anr():
+    """Emulator launcher ANR dialogs are environment flakes, not app
+    failures: tap Wait and give the app a chance to come forward."""
+    nodes = ui_nodes()
+    if any("isn't responding" in n["text"] for n in nodes):
+        log("ANR dialog seen; tapping Wait")
+        wait_nodes = find_nodes("Wait", exact=True, nodes=nodes)
+        if wait_nodes:
+            tap_node(wait_nodes[0], settle=5)
+        if not screen_has("One Shelf", exact=True):
+            shell("am", "start", "-n", f"{PKG}/.MainActivity")
+            time.sleep(8)
+        return True
+    return False
+
+
 def wait_text(needle, timeout=60, exact=False, scroll=False):
     deadline = time.time() + timeout
     last_scroll = 0.0
     while time.time() < deadline:
         check_recorder()
+        handle_anr()
         if find_nodes(needle, exact=exact):
             return True
         if scroll and time.time() - last_scroll > 8:
@@ -157,6 +174,7 @@ def wait_any(needles, timeout=60, exact=False):
     deadline = time.time() + timeout
     while time.time() < deadline:
         check_recorder()
+        handle_anr()
         nodes = ui_nodes()
         for needle in needles:
             if find_nodes(needle, exact=exact, nodes=nodes):
@@ -177,6 +195,7 @@ def tap_text(needle, timeout=60, exact=False, occurrence=0, required=True,
     last_scroll = 0.0
     while time.time() < deadline:
         check_recorder()
+        handle_anr()
         found = find_nodes(needle, exact=exact)
         if found:
             index = occurrence if occurrence >= 0 else len(found) + occurrence
@@ -355,6 +374,8 @@ class Recorder:
 def launch():
     shell("am", "start", "-n", f"{PKG}/.MainActivity")
     time.sleep(8)
+    handle_anr()
+    wait_text("One Shelf", timeout=90, exact=True)
 
 
 def force_stop():
