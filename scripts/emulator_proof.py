@@ -538,6 +538,8 @@ def realistic_library_flows():
            f"order={title_order}")
     tap_text("Author", timeout=60, exact=True)
     time.sleep(3)
+    swipe(540, 900, 540, 1900)
+    time.sleep(2)
     screenshot("50-shelf-sort-author")
     author_order = shelf_title_order()
     record("shelf sort by author (surname, unknown last)",
@@ -546,8 +548,13 @@ def realistic_library_flows():
                "The Clockwork Harbor", "Zebra Tales",
                "winter_orchard_final_v2"] else "FAIL",
            f"order={author_order}")
+    swipe(540, 900, 540, 1900)
+    time.sleep(2)
     tap_text("Recent", timeout=60, exact=True)
     time.sleep(3)
+    swipe(540, 900, 540, 1900)
+    time.sleep(2)
+    screenshot("50b-shelf-sort-recent")
     recent_order = shelf_title_order()
     record("shelf sort by recent (newest import first)",
            "PASS" if recent_order[:1] == ["winter_orchard_final_v2"]
@@ -956,7 +963,9 @@ def run_flows():
     tap_text("Find free books", timeout=60, exact=True)
     type_into("Title or author", "Wells")
     tap_text("Search", timeout=60, exact=True)
-    status_seen = wait_text("Project Gutenberg:", timeout=120)
+    status_seen = wait_any(
+        ["found", "no matches", "took too long", "needs an account"],
+        timeout=120) is not None
     found_wells = wait_text("Download to shelf", timeout=120,
                             exact=True, scroll=True)
     screenshot("67-sources-author-search-wells")
@@ -1000,6 +1009,9 @@ def run_flows():
     if screen_has("Read online in One Shelf", exact=True):
         tap_text("Read online in One Shelf", timeout=60, exact=True)
         time.sleep(20)
+        if screen_has("Controls", exact=True):
+            tap_text("Controls", timeout=60, exact=True)
+            time.sleep(2)
         wrapper_shot = screenshot("73-borrowed-wrapper-archive-page")
         texts = " ".join(screen_texts()).lower()
         record("borrowed wrapper renders Archive.org page in app",

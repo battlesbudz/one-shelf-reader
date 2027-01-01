@@ -189,7 +189,8 @@ fun SourcesHost(vm: AppViewModel, state: LibraryState, onBack: () -> Unit) {
         downloading = result.downloadUrl
         scope.launch {
             var fetched = withContext(Dispatchers.IO) {
-                runCatching { fetch(result.downloadUrl, 200 * 1024 * 1024) }.getOrNull()
+                runCatching { fetch(result.downloadUrl, 200 * 1024 * 1024,
+                            connectTimeoutMs = 30_000, readTimeoutMs = 120_000) }.getOrNull()
             }
             var format = result.format
             // Public-domain archive items: EPUB first; the generated
@@ -197,7 +198,8 @@ fun SourcesHost(vm: AppViewModel, state: LibraryState, onBack: () -> Unit) {
             if (fetched == null || !fetched.ok) {
                 archivePdfFallbackUrl(result.downloadUrl)?.let { pdfUrl ->
                     fetched = withContext(Dispatchers.IO) {
-                        runCatching { fetch(pdfUrl, 200 * 1024 * 1024) }.getOrNull()
+                        runCatching { fetch(pdfUrl, 200 * 1024 * 1024,
+                                connectTimeoutMs = 30_000, readTimeoutMs = 120_000) }.getOrNull()
                     }
                     if (fetched?.ok == true) format = "PDF"
                 }
