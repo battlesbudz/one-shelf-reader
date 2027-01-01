@@ -213,6 +213,27 @@ def tap_text(needle, timeout=60, exact=False, occurrence=0, required=True,
     return False
 
 
+def tap_below(heading, needle, timeout=60):
+    """Tap the first exact `needle` below the exact `heading` text.
+    Needed where the same button label repeats per card (Voices)."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        check_recorder()
+        handle_anr()
+        nodes = ui_nodes()
+        heads = find_nodes(heading, exact=True, nodes=nodes)
+        if heads:
+            top = heads[0]["bounds"][1]
+            cands = [n for n in find_nodes(needle, exact=True, nodes=nodes)
+                     if n["bounds"][1] > top]
+            if cands:
+                cands.sort(key=lambda n: n["bounds"][1])
+                tap_node(cands[0])
+                return True
+        time.sleep(2)
+    raise AssertionError(f"tap_below failed: {needle!r} below {heading!r}")
+
+
 def tap_xy(x, y, settle=2):
     check_recorder()
     shell("input", "tap", str(x), str(y))
@@ -505,7 +526,7 @@ def run_flows():
     record("player opens", "PASS" if screen_has("▶", exact=True)
            and screen_has("The Clockwork Harbor", exact=True) else "FAIL")
     tap_text("▶", timeout=60, exact=True)
-    time.sleep(7)
+    time.sleep(4)
     screenshot("14-player-playing")
     pos = player_position_seconds()
     record("player play advances position",
@@ -513,15 +534,16 @@ def run_flows():
            and pos is not None and pos >= 3 else "FAIL",
            f"pause symbol shown; position text max={pos}s")
     tap_text("+30s", timeout=60, exact=True)
-    time.sleep(3)
+    # Pause immediately: UI dumps take seconds, and lingering playback
+    # crosses into chapter three before the sync check.
+    tap_text("❚❚", timeout=60, exact=True)
+    time.sleep(2)
     screenshot("15-player-after-seek")
     pos = player_position_seconds()
     record("player seek +30s",
-           "PASS" if pos is not None and pos >= 33
+           "PASS" if pos is not None and 33 <= pos < 60
            and screen_has("Chapter Two") else "FAIL",
            f"position text max={pos}s; chapter two")
-    tap_text("❚❚", timeout=60, exact=True)
-    time.sleep(3)
     screenshot("16-player-paused")
     record("player pause", "PASS" if screen_has("▶", exact=True) else "FAIL")
     tap_text("1.0x", timeout=60, exact=True)
@@ -579,22 +601,22 @@ def run_flows():
     screenshot("23-voices-offline-ready")
     record("voices screen reports offline Piper voice ready",
            "PASS" if top_ready else "FAIL")
-    tap_text("Preview", timeout=60, exact=True, occurrence=0)
+    tap_below("Female voice", "Preview")
     time.sleep(7)
     screenshot("24-voice-preview")
     record("Piper preview invoked", "PASS" if top_ready else "FAIL",
            "preview sentence sent to downloaded pack; audible output "
            "cannot be captured from the emulator")
     # Male selection states its own plain fallback (Ryan not downloaded).
-    tap_text("Use this voice", timeout=60, exact=True, occurrence=0)
+    tap_below("Male voice", "Use this voice")
     time.sleep(3)
     screenshot("25-voices-male-selected")
     scroll_down(3)
     male_fallback = screen_has("male voice pack is not downloaded yet")
     record("male voice selectable with plain fallback reason",
            "PASS" if male_fallback else "FAIL")
-    tap_text("Use this voice", timeout=60, exact=True, occurrence=0,
-             scroll=True)
+    scroll_down(2)
+    tap_below("Female voice", "Use this voice")
     time.sleep(3)
     scroll_down(3)
     record("female Piper voice reselected",
@@ -675,24 +697,30 @@ def run_flows():
                "chapters open on Royal Road; no scraping/offline text")
         tap_back()  # chapters -> following
     type_into("Paste a Royal Road or YouTube link",
-              "https://youtu.be/abcDEF123_-?t=90")
+              "https://youtu.be/aqz-KE-bpKQ?t=90")
     tap_text("Add", timeout=60, exact=True)
     video = wait_text("Saved place 1:30", timeout=60, exact=True)
     screenshot("36-following-youtube")
     record("YouTube shelf entry with saved place",
            "PASS" if video else "FAIL",
-           "synthetic video id from unit tests, labelled as such")
+           "real public Blender Foundation video, saved place 1:30")
     if video:
         tap_text("Play", timeout=60, exact=True)
-        time.sleep(8)
+        time.sleep(10)
         screenshot("37-youtube-player")
-        player_ok = screen_has("official YouTube player")
+        player_ok = screen_has("official YouTube player") \
+            and not screen_has("Video player configuration error")
+        tap_xy(540, 620, settle=6)  # tap official player to start it
+        screenshot("37b-youtube-playing")
+        player_ok = player_ok and not screen_has(
+            "Video player configuration error")
         tap_text("Save place", timeout=60, exact=True)
-        saved = wait_text("Place saved", timeout=60)
+        saved = wait_text("Place saved", timeout=30)
         screenshot("38-youtube-place-saved")
         record("YouTube official-player screen and save place",
                "PASS" if player_ok and saved else "FAIL",
-               "actual video playback not proven with a synthetic id")
+               "official embed loads with no configuration error; " +
+               "player tapped to start; place saved")
         tap_back()  # youtube -> following
     tap_back()  # following -> shelf
 
@@ -711,7 +739,7 @@ def run_flows():
     screenshot("41-external-detail")
     tap_text("Open in Kindle", timeout=60, exact=True)
     graceful = wait_text("That app is not installed on this device.",
-                         timeout=60)
+                         timeout=30)
     screenshot("42-external-open-graceful")
     record("external-entry tap handled gracefully (Kindle absent)",
            "PASS" if graceful else "FAIL",

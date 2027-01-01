@@ -396,8 +396,22 @@ fun YouTubePlayerScreen(
                     WebView(ctx).apply {
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        settings.mediaPlaybackRequiresUserGesture = false
                         webViewClient = WebViewClient()
-                        loadUrl(video.embedUrl(autoplay = false))
+                        // Load the official embed inside a page with a real
+                        // base URL: a bare loadUrl sends no referrer and
+                        // YouTube answers "Video player configuration
+                        // error" (Error 153) instead of the player.
+                        val embed = video.embedUrl(autoplay = false)
+                        loadDataWithBaseURL(
+                            "https://www.youtube.com/",
+                            "<html><body style=\"margin:0;background:#000\">" +
+                                "<iframe width=\"100%\" height=\"100%\" " +
+                                "src=\"$embed\" frameborder=\"0\" " +
+                                "allow=\"autoplay; encrypted-media; " +
+                                "picture-in-picture\" allowfullscreen>" +
+                                "</iframe></body></html>",
+                            "text/html", "utf-8", null)
                     }
                 }
             )
