@@ -61,6 +61,14 @@ jobs:
           sha256sum one-shelf-emulator.apk
           ls -la one-shelf-emulator.apk
 
+      - name: Install ffmpeg (joins recording segments)
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
+          ffmpeg -version | head -1
+
       - name: Emulator live proof
         uses: reactivecircus/android-emulator-runner@v2
         with:

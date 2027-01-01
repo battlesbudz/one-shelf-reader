@@ -499,17 +499,17 @@ def run_flows():
            "PASS" if pos is not None and pos >= 33
            and screen_has("Chapter Two") else "FAIL",
            f"position text max={pos}s; chapter two")
+    tap_text("❚❚", timeout=60, exact=True)
+    time.sleep(3)
+    screenshot("16-player-paused")
+    record("player pause", "PASS" if screen_has("▶", exact=True) else "FAIL")
     tap_text("1.0x", timeout=60, exact=True)
     time.sleep(3)
-    screenshot("16-player-speed-sheet")
+    screenshot("17-player-speed-sheet")
     tap_text("1.25x", timeout=60, exact=True)
     time.sleep(3)
     record("player speed 1.25x",
            "PASS" if screen_has("1.25x", exact=True) else "FAIL")
-    tap_text("❚❚", timeout=60, exact=True)
-    time.sleep(3)
-    screenshot("17-player-paused")
-    record("player pause", "PASS" if screen_has("▶", exact=True) else "FAIL")
 
     # --- sync: listening place moves reading place ---
     tap_text("Read", timeout=60, exact=True)

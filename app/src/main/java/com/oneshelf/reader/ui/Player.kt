@@ -86,7 +86,7 @@ fun PlayerScreen(
             Brush.verticalGradient(listOf(base, base.copy(alpha = 0.75f), Color(0xFF101418)))
         )
     ) {
-        Column(Modifier.fillMaxSize().padding(20.dp)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().padding(20.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 TextButton(onClick = onBack) { Text("Back", color = Color.White) }
                 if (onRead != null) TextButton(onClick = onRead) { Text("Read", color = Color.White) }
