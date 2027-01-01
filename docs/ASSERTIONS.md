@@ -107,14 +107,19 @@ UNPROVEN (not yet checked) · SKIP (named reason, still visible).
 - A29. Read-aloud speaks the current chapter sentence by sentence and the
   reader highlights the sentence being spoken. Check: unit test on sentence
   segmentation/highlight state + screenshot; actual audio output cannot be
-  heard in this environment. Status: PARTIAL (segmentation+highlight screenshot 08 proven; Piper queue/highlight/speed/stop unit-proven A43; audible output device/emulator proof pending A45)
+  heard in this environment. Status: PROVEN live on emulator for
+  highlight advance with the downloaded Piper pack (run 53084665522,
+  screenshots 26/27); audible output itself is device-only (emulator
+  recording carries no audio)
 - A30. Male and female voice options are both offered to pick from, preview
   text is shown, choice persists. Check: voices screenshot + persistence
   test. Status: PROVEN (verify-all 2026-12-31: 62 tests 0 fail, 16 screenshots)
 - A31. Voice packs are downloadable, not bundled, so the APK stays small;
   pack sizes are shown before download. Check: APK size evidence + voices
   screenshot. Piper engine integration status stated plainly, never faked.
-  Status: PROVEN for pack handling (A40/A41/A44, verify 2026-12-31: 75 tests); native synthesis audible output PARTIAL pending A45
+  Status: PROVEN (pack handling A40/A41/A44; female pack downloaded,
+  checksum-checked, installed and used for read-aloud highlight live
+  on emulator run 53084665522; hearing it is device-only)
 
 ## External entries
 - A32. Nook/Kindle/Audible/Libby entries can be added with manual progress
@@ -147,10 +152,13 @@ UNPROVEN (not yet checked) · SKIP (named reason, still visible).
   built, screenshot 15. Live in-app search/download on device UNPROVEN.
 - Royal Road follows: RSS parse/new-chapter/read marks/saved place
   unit-proven (17 tests with YouTube), chapters open in Royal Road,
-  screenshot 16. Live feed checked 200. No scraping, no offline text.
+  screenshot 16. Live RSS follow + chapters screen PROVEN on
+  emulator run 53084665522. No scraping, no offline text.
 - YouTube shelf: link parse/thumbnail/embed/saved timestamp
   unit-proven; official player embed + open-in-YouTube; no download/
-  background. Live playback needs device.
+  background. Official embed loads with no configuration error and
+  place saves, PROVEN on emulator run 53084665522; moving-picture
+  frames are black in emulator screenshots, not claimed.
 
 ## Finishing units (2026-12-31, Muse-implemented)
 - A37. A zip of chapter MP3s (the LibriVox download shape) imports as ONE
@@ -171,7 +179,8 @@ UNPROVEN (not yet checked) · SKIP (named reason, still visible).
   file, the player queues the chapter files in order, and saved place
   (chapter + position) survives store reload. Check: store round-trip
   test with chapter files + player wiring compile/screenshot.
-  Status: PROVEN unit/wiring (verify-all 2026-12-31); live playback pending A45
+  Status: PROVEN unit/wiring (verify-all 2026-12-31); live zip
+  playback not driven on emulator (MP3 chapter playback proven)
 - A40. Voice-pack manifest is exact: male (Ryan) and female (Lessac)
   Piper packs carry real download size and SHA-256 from the publisher's
   release; a downloaded pack whose bytes do not match the checksum is
@@ -191,8 +200,11 @@ UNPROVEN (not yet checked) · SKIP (named reason, still visible).
   and highlight callbacks as the system voice, speed control maps to
   the engine, preview uses the chosen engine, stop actually stops.
   Check: unit tests on segmentation/speed/queue logic with a fake
-  synthesizer; native synthesis + audible output cannot run in this
-  build environment. Status: PARTIAL (queue/highlight/speed/stop/preview wiring PROVEN; native audible synthesis pending emulator A45, else device-only with evidence)
+  synthesizer. Status: PROVEN live on emulator run 53084665522
+  (pack download/install, offline-ready state, preview invoked,
+  male plain fallback, female reselected, highlight advances);
+  audible output capture is device-only (no audio in emulator
+  screen recording)
 - A44. The APK bundles no voice pack; the speech engine native library
   is arm64-only. Pack sizes shown in the app match the manifest.
   Check: verify script APK inspection + voices screenshot.
@@ -212,8 +224,12 @@ UNPROVEN (not yet checked) · SKIP (named reason, still visible).
   FATAL EXCEPTION for com.oneshelf.reader, EMULATOR-PROOF.md with
   exact image/ABI/APK hash/commands/pass-fail per flow, rerun script
   scripts/emulator-proof.sh. The screenshot-sequence video alone is
-  not final proof. Status: UNPROVEN (gate added; emulator install
-  and boot pending; no /dev/kvm, software emulation)
+  not final proof. Status: PROVEN via authorized GitHub route:
+  run 53084665522 on commit c1cdea68b61b3d0b90be72c47340a7acffac6771,
+  35 PASS / 0 FAIL / 2 SKIP (audible capture, lock-screen),
+  47 live screenshots, 903.7s live recording, 0 FATAL EXCEPTION.
+  Local route proven impossible here (no /dev/kvm; exact error in
+  evidence/emulator-boot.log). Full record: EMULATOR-PROOF.md
 
 ## Hard exclusions (never built)
 Pirate-site search; add-any-website search templates; scraping any site;
