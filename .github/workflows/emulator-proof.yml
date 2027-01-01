@@ -86,8 +86,10 @@ jobs:
           path: |
             evidence/emulator-screenshots/
             evidence/video/emulator-live.mp4
+            evidence/video/emulator-live-part-*.mp4
             evidence/emulator-logcat.txt
             evidence/emulator-proof-results.txt
+            evidence/emulator-proof-metadata.txt
             one-shelf-debug.apk
             one-shelf-emulator.apk
           if-no-files-found: warn
