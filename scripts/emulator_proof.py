@@ -223,11 +223,11 @@ def tap_below(heading, needle, timeout=60):
         nodes = ui_nodes()
         heads = find_nodes(heading, exact=True, nodes=nodes)
         if heads:
-            top = heads[0]["bounds"][1]
+            top = heads[0]["cy"]
             cands = [n for n in find_nodes(needle, exact=True, nodes=nodes)
-                     if n["bounds"][1] > top]
+                     if n["cy"] > top]
             if cands:
-                cands.sort(key=lambda n: n["bounds"][1])
+                cands.sort(key=lambda n: n["cy"])
                 tap_node(cands[0])
                 return True
         time.sleep(2)
