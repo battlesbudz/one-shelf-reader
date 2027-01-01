@@ -418,15 +418,32 @@ def import_file(filename, shot_prefix):
     time.sleep(4)
     screenshot(shot_prefix + "-picker")
     if not find_nodes(filename, exact=True):
-        # Open the roots drawer, then Downloads.
+        # Picker search by exact filename: category views (Audio,
+        # Recent) hide books unpredictably.
+        search = find_nodes("Search", exact=True)
+        if search:
+            tap_node(search[0])
+            time.sleep(2)
+            shell("input", "text", filename, timeout=60)
+            time.sleep(4)
+            hide_keyboard()
+            screenshot(shot_prefix + "-picker-search")
+    if not find_nodes(filename, exact=True):
         drawer = find_nodes("Show roots") or find_nodes("navigation drawer")
         if drawer:
             tap_node(drawer[0])
         else:
             tap_xy(72, 190)
-        tap_text("Downloads", timeout=60, exact=True)
-        time.sleep(3)
+        time.sleep(2)
+        if find_nodes("Downloads", exact=True):
+            tap_text("Downloads", timeout=60, exact=True)
+            time.sleep(3)
         screenshot(shot_prefix + "-picker-downloads")
+    for _ in range(8):
+        if find_nodes(filename, exact=True):
+            break
+        scroll_down(1)
+        time.sleep(2)
     tap_text(filename, timeout=120, exact=True)
     time.sleep(8)
     screenshot(shot_prefix + "-after-import")
