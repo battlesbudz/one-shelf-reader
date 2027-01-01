@@ -17,7 +17,7 @@ UNPROVEN (not yet checked) · SKIP (named reason, still visible).
   synthetic books + unit test on shelf state. Status: PROVEN (verify-all 2026-12-31: 62 tests 0 fail, 16 screenshots)
 - A2. Search finds books by title and author, case-insensitive, partial.
   Why: finding a book must not require remembering exact spelling/case.
-  Check: unit tests on filter logic + screenshot. Status: PROVEN (verify-all 2026-12-31: 62 tests 0 fail, 16 screenshots)
+  Check: unit tests on filter logic + screenshot. Status: SUPERSEDED 2027-01-01 — exact-substring only; owner report: library search does not find his books. See A50.
 - A3. Filters (All / Ebooks / Audiobooks / External) show exactly the books
   of that kind; a paired book appears under both Ebooks and Audiobooks.
   Why: a paired book is both; hiding it from either filter lies.
@@ -49,7 +49,7 @@ UNPROVEN (not yet checked) · SKIP (named reason, still visible).
 - A11. Reader renders chapter text in dark, light, sepia, true-black.
   Check: four screenshots, same chapter. Status: PROVEN (verify-all 2026-12-31: 62 tests 0 fail, 16 screenshots)
 - A12. Paged mode and scroll mode both show the same place in the book.
-  Check: unit test on position mapping + screenshots. Status: PROVEN (verify-all 2026-12-31: 62 tests 0 fail, 16 screenshots)
+  Check: unit test on position mapping + screenshots. Status: SUPERSEDED 2027-01-01 — no swipe/drag existed, scroll mode undiscoverable. See A48.
 - A13. Page-turn animation options (slide/fade/curl/none) are selectable and
   persist. Check: settings screenshot + persistence unit test.
   Status: PROVEN (verify-all 2026-12-31: 62 tests 0 fail, 16 screenshots)
@@ -231,7 +231,120 @@ UNPROVEN (not yet checked) · SKIP (named reason, still visible).
   Local route proven impossible here (no /dev/kvm; exact error in
   evidence/emulator-boot.log). Full record: EMULATOR-PROOF.md
 
+## Real-use fixes (owner reports 2027-01-01, after installing 1.0)
+Diagnosis from code (evidence, not guesses): shelfEntries sorted only
+by addedAt descending and no sort UI existed; Reader bottom bar showed
+"Stop voice" only when speakingSentence>=0, set only from engine
+onSentence callbacks, and the bottom snackbar could cover that bar;
+emulator read-aloud ran only after the Piper pack download, never the
+system-voice no-pack path; page change was tap-thirds + Previous/Next
+only, no swipe/drag gesture in code; saved-place proof used synthetic
+chapters that were Page 1 of 1, so only chapter-level restore after
+force-stop was proven, never page-within-long-chapter or
+leave-and-return; progress saves queued whole-library JSON writes
+(all chapter text) on an async dispatcher, so a kill could land an
+older save last; library search() was exact substring on title/author
+with generic empty-shelf feedback on no matches; free-source search
+awaited all sources and swallowed every error as emptyList.
+
+- A46. Shelf sorts by Title, Author, and Recent, visibly reordering a
+  multi-author library; choice persists across relaunch. Author sort
+  is by surname; title sort ignores leading The/A/An. Check: unit tests
+  on sort keys/order + emulator sort taps with order read from UI tree.
+  Status: UNPROVEN
+- A47. Read-aloud controls can never trap the user: Pause/Resume and
+  Stop are visible and reachable from the moment read-aloud starts, in
+  the system-voice no-pack path AND the Piper path, regardless of
+  engine callbacks or snackbars. Pause actually pauses, resume
+  continues, stop actually stops. Leaving the reader (back) stops the
+  voice; backgrounding pauses it. Check: unit tests on voice state
+  machine/queue + emulator system-voice flow with NO pack downloaded
+  (controls seen immediately, pause/resume/stop tapped) + Piper flow.
+  Status: UNPROVEN
+- A48. Pages turn by real horizontal swipe/drag both directions, page
+  following the finger, in the EPUB reader and PDF reader; tap zones
+  and Previous/Next keep working; scroll mode is discoverable from the
+  reader without hunting in settings. Check: emulator swipes on a
+  long chapter with page text/label actually changing both ways +
+  screenshots. Status: UNPROVEN
+- A49. Exact saved place: leaving a book mid-page in a long chapter
+  (page 5+) and reopening returns to that chapter and page — after
+  back-out, after backgrounding, and after force-stop/relaunch.
+  Progress writes are immediate/small, never a queued whole-library
+  write that a kill can lose or reorder; opening the reader never
+  overwrites saved place. Shelf shows Continue reading for the last
+  book. Check: unit tests on position round-trip + store reload +
+  emulator long-chapter flows. Status: UNPROVEN
+- A50. Library search finds imported books: tokenized title/author
+  matching, any word order, partial words, author surname only,
+  messy/filename metadata, ranked results, result count, plain
+  no-match message with clear-search, across ebooks/audiobooks/
+  external/paired; chapter-text matches are labelled "Found in text".
+  Check: unit tests on realistic messy library + emulator searches
+  (surname, out-of-order title words, partial title, no match).
+  Status: UNPROVEN
+- A51. Free-source search never silently shows nothing: it visibly
+  runs, results appear per source as they arrive, each source reports
+  found / no matches / could-not-reach with a plain reason, ordinary
+  title and author queries return results. Check: unit tests on
+  outcome/error mapping + emulator searches (author-only, less famous
+  public-domain title) with real network. Status: UNPROVEN
+- A52. Adjacent real-use audit: player, voices preview, sources, and
+  follows have no controls hidden behind callbacks/overflow and no
+  silently swallowed failures; anything broken in that class is fixed
+  or named. Check: code audit notes in STATUS + tests/emulator where
+  changed. Status: UNPROVEN
+- A53. Fixed release: version bumped, GitHub release with unique APK
+  filename, asset size/hash/direct URL verified after upload, direct
+  link handed over embedded in a sentence, no attachment. Owner tests
+  none of it. Status: UNPROVEN
+
 ## Hard exclusions (never built)
 Pirate-site search; add-any-website search templates; scraping any site;
 bypassing logins/paywalls/DRM; downloading/background-playing YouTube
 audio; publishing; spending money; creating accounts.
+
+### A54. Find free books is prominent on the shelf (added 2027-01-01)
+**Status: UNPROVEN**
+Owner found free-source search buried in More menu. Shelf itself shows
+a visible "Find free books" button (Voices and Following visible too),
+no menu needed. Emulator screenshot + tap proves it.
+
+### A55. Borrowed loan reads online inside One Shelf, never converted (added 2027-01-01)
+**Status: UNPROVEN**
+Borrow-only Open Library/Archive.org result adds to shelf as borrowed
+entry (title/author/loan source, manual progress). Read opens the
+Archive.org loan page inside the app; owner signs in with own account;
+app handles no credentials, scrapes no session/pages/text, downloads
+and converts nothing. Expired/returned loan lands on Archive.org's own
+page gracefully. Only archive.org/openlibrary.org https loan URLs are
+accepted as borrowed entries.
+
+### A56. Public-domain Archive.org items download as EPUB first (added 2027-01-01)
+**Status: UNPROVEN**
+ebook_access=public items offer the archive EPUB for offline shelf;
+generated text PDF is fallback only if EPUB fetch fails. Borrowable
+items never offer a file download.
+
+A55 clarification (owner asked 2027-01-01 15:47): in-app loan reading
+is Archive.org's page-picture reader, NOT reflowable text, and the UI
+says so plainly. Borrowed entry also offers the 14-day-loan route:
+download Archive.org's locked (LCP) EPUB and open it in a loan-reader
+app such as Cantook for real reflow; expiry at loan end is expected.
+One Shelf never promises reflow for loans and never extracts loan text.
+
+A55 wrapper polish (owner proposal 2027-01-01 15:48): borrowed reader
+is a presentation wrapper around Archive.org's own reader only —
+single-page fit-width phone view, optional dark invert filter,
+optional hiding of site bars, edge tap zones that send the reader's
+own next/previous-page keys. No text extraction, no page-image
+downloading/caching beyond normal WebView rendering, no harvesting
+automation, no reflow fake.
+
+A55 wrapper extras (owner 2027-01-01 15:49): display filters
+(normal/sepia/dark/contrast), margin-crop zoom scaling, keep screen
+awake, orientation choice, tap-edge and volume-key page turns sent
+to Archive.org's own reader, auto-hide chrome, resume at the same
+BookReader page (URL only stored), Archive.org's own read-aloud left
+reachable. Borrowed entry also notes Libby/library-app reflow route.
+Still no extraction/harvesting/caching/bypass.

@@ -24,7 +24,8 @@ fun BookDetailScreen(
     onExternalProgress: (Book, Float) -> Unit,
     onPairWith: (Book) -> Unit,
     onUnpair: (Book) -> Unit,
-    onRemove: (Book) -> Unit
+    onRemove: (Book) -> Unit,
+    onOpenLoanDetails: (Book) -> Unit = onOpenExternal
 ) {
     val book = entry.book
     val paired = entry.paired
@@ -79,8 +80,44 @@ fun BookDetailScreen(
             if (book.kind == BookKind.EXTERNAL) {
                 item {
                     val service = book.externalService
+                    val borrowed = service == ExternalService.ARCHIVE
                     Button(onClick = { onOpenExternal(book) }, Modifier.fillMaxWidth()) {
-                        Text("Open in ${service?.displayName ?: "its app"}")
+                        Text(if (borrowed) "Read online in One Shelf"
+                             else "Open in ${service?.displayName ?: "its app"}")
+                    }
+                    if (borrowed) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Borrowed from Internet Archive. Reading here " +
+                                "shows pictures of the printed pages, like " +
+                                "photos you scroll and zoom. The words do " +
+                                "not reflow like a normal ebook. Sign in " +
+                                "there with your own account. Borrowed " +
+                                "books are not downloaded into One Shelf. " +
+                                "When the loan ends, that page shows the " +
+                                "loan state and you can borrow again.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp)
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { onOpenLoanDetails(book) },
+                            Modifier.fillMaxWidth()) {
+                            Text("Get reflowable copy (14-day loan)")
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Want real ebook text that reflows? A 14-day " +
+                                "loan can also download a locked EPUB file " +
+                                "from Archive.org. That file only opens in " +
+                                "a reader app made for library loans, like " +
+                                "Cantook. It stops working when the loan " +
+                                "ends. One Shelf cannot open that locked " +
+                                "file itself. This button opens the " +
+                                "Archive.org page where that download lives. " +
+                                "The same title in Libby or your library " +
+                                "app may also read reflowed there.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp)
                     }
                     Spacer(Modifier.height(12.dp))
                     var fraction by remember(book.id) {
@@ -228,7 +265,7 @@ fun AddExternalDialog(
                     singleLine = true, modifier = Modifier.fillMaxWidth())
                 Text("Where it lives", fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ExternalService.entries.forEach { s ->
+                    ExternalService.entries.filter { it != ExternalService.ARCHIVE }.forEach { s ->
                         FilterChip(selected = service == s, onClick = { service = s },
                             label = { Text(s.displayName) })
                     }

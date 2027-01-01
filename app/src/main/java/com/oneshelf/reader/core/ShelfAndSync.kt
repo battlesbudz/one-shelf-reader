@@ -2,7 +2,8 @@ package com.oneshelf.reader.core
 
 import kotlin.math.*
 
-fun search(books:List<Book>,query:String):List<Book> { val q=query.trim(); return if(q.isEmpty()) books else books.filter { it.title.contains(q,true)||it.author.contains(q,true) } }
+fun search(books:List<Book>,query:String):List<Book> =
+    if(query.isBlank()) books else searchLibrary(books,query).map { it.book }
 fun filterBooks(books:List<Book>,filter:ShelfFilter,pairings:List<Pairing> = emptyList()):List<Book> { val paired=pairings.flatMap{listOf(it.ebookId,it.audiobookId)}.toSet(); return books.filter { b->when(filter){ShelfFilter.ALL->true;ShelfFilter.EBOOKS->b.kind==BookKind.EBOOK||b.id in paired&&b.kind==BookKind.AUDIOBOOK;ShelfFilter.AUDIOBOOKS->b.kind==BookKind.AUDIOBOOK||b.id in paired&&b.kind==BookKind.EBOOK;ShelfFilter.EXTERNAL->b.kind==BookKind.EXTERNAL} } }
 fun normalizeTitle(s:String):String=s.substringBefore(':').substringBefore('—').lowercase().replace(Regex("\\b(unabridged|abridged|a novel|edition|revised|illustrated|complete)\\b")," ").replace(Regex("[^\\p{L}\\p{N} ]")," ").replace(Regex("\\s+")," ").trim().removePrefix("the ").trim()
 fun normalizeAuthor(s:String):String { if(s.contains(",")){val parts=s.split(",",limit=2);val surname=parts[0].lowercase().replace(Regex("[^\\p{L}]"),"");val initial=parts[1].firstOrNull{it.isLetter()}?.lowercaseChar();return if(initial==null) surname else "$surname $initial"}; val w=s.lowercase().replace(Regex("[^\\p{L} ]")," ").trim().split(Regex("\\s+")).filter{it.isNotEmpty()}; if(w.isEmpty())return ""; val surname=w.last(); val initial=w.first().first(); return "$surname $initial" }
@@ -47,4 +48,155 @@ fun playlistSeekTarget(chapters: List<Chapter>, globalMs: Long): Pair<Int, Long>
     if (chapters.isEmpty()) return 0 to globalMs.coerceAtLeast(0)
     val index = chapters.indexOfLast { globalMs >= it.audioStartMs }.coerceAtLeast(0)
     return index to (globalMs - chapters[index].audioStartMs).coerceAtLeast(0)
+}
+
+// ---------------------------------------------------------------------------
+// Shelf sorting + library search (real-use fixes, 2027-01-01).
+// The 1.0 shelf sorted only by import time and library search was exact
+// substring on title/author, so surname-only, out-of-order, partial, or
+// messy-metadata queries found nothing.
+
+/** Lowercase, strip accents, punctuation/underscores become spaces. */
+fun normalizeSearchText(value: String): String {
+    val decomposed = java.text.Normalizer.normalize(
+        value.lowercase(), java.text.Normalizer.Form.NFD)
+    return decomposed.replace(Regex("\\p{Mn}+"), "")
+        .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+        .replace(Regex("\\s+"), " ").trim()
+}
+
+fun searchTokens(value: String): List<String> =
+    normalizeSearchText(value).split(' ').filter { it.isNotBlank() }
+
+/** Title sort key: normalized, leading article dropped. */
+fun titleSortKey(title: String): String {
+    val normalized = normalizeSearchText(title)
+    return normalized.removePrefix("the ").removePrefix("a ")
+        .removePrefix("an ").ifBlank { normalized }
+}
+
+/** Author sort key: surname first ("Austen, Jane" and "Jane Austen"
+ *  both sort under Austen); unknown/blank authors sort last. */
+fun authorSortKey(author: String): String {
+    val normalized = normalizeSearchText(author)
+    if (normalized.isBlank() || normalized == "unknown" ||
+        normalized == "unknown author") return "zzzzzz"
+    val surname = if (author.contains(",")) {
+        normalizeSearchText(author.substringBefore(","))
+            .split(' ').lastOrNull().orEmpty()
+    } else {
+        normalized.split(' ').lastOrNull().orEmpty()
+    }
+    return surname.ifBlank { normalized }
+}
+
+fun sortBooks(books: List<Book>, sort: ShelfSort): List<Book> = when (sort) {
+    ShelfSort.RECENT -> books.sortedWith(
+        compareByDescending<Book> { it.addedAt }
+            .thenBy { titleSortKey(it.title) })
+    ShelfSort.TITLE -> books.sortedWith(
+        compareBy<Book> { titleSortKey(it.title) }
+            .thenBy { authorSortKey(it.author) })
+    ShelfSort.AUTHOR -> books.sortedWith(
+        compareBy<Book> { authorSortKey(it.author) }
+            .thenBy { titleSortKey(it.title) })
+}
+
+data class LibrarySearchHit(
+    val book: Book,
+    val score: Int,
+    val matchedInText: Boolean = false,
+    val snippet: String = ""
+)
+
+/**
+ * Tokenized library search: every query token must match somewhere
+ * (title, author, chapter title, or chapter text), any word order,
+ * partial words match by prefix/substring, accents and case ignored.
+ * Title/author matches rank above chapter-text matches, which are
+ * labelled so the shelf can say "Found in text".
+ */
+fun searchLibrary(books: List<Book>, query: String): List<LibrarySearchHit> {
+    val tokens = searchTokens(query)
+    if (tokens.isEmpty()) return books.map { LibrarySearchHit(it, 0) }
+    val phrase = tokens.joinToString(" ")
+    val hits = mutableListOf<LibrarySearchHit>()
+    for (book in books) {
+        val title = normalizeSearchText(book.title)
+        val author = normalizeSearchText(book.author)
+        val titleTokens = title.split(' ').filter { it.isNotBlank() }
+        val authorTokens = author.split(' ').filter { it.isNotBlank() }
+        var score = 0
+        var matchedInText = false
+        var snippet = ""
+        var allMatched = true
+        for (token in tokens) {
+            val inTitle = titleTokens.any { it.startsWith(token) } ||
+                title.contains(token)
+            val inAuthor = authorTokens.any { it.startsWith(token) } ||
+                author.contains(token)
+            when {
+                inTitle && inAuthor -> score += 40
+                inTitle -> score += 30
+                inAuthor -> score += 25
+                else -> {
+                    val chapterHit = book.chapters.firstOrNull { chapter ->
+                        normalizeSearchText(chapter.title).contains(token) ||
+                            normalizeSearchText(chapter.text).contains(token)
+                    }
+                    if (chapterHit == null) { allMatched = false; break }
+                    matchedInText = true
+                    score += 5
+                    if (snippet.isBlank()) {
+                        val text = chapterHit.text
+                        val at = normalizeSearchText(text).indexOf(token)
+                        snippet = if (at >= 0) {
+                            val start = (at - 40).coerceAtLeast(0)
+                            val end = (at + token.length + 60)
+                                .coerceAtMost(text.length)
+                            (if (start > 0) "…" else "") +
+                                text.substring(start, end).trim() +
+                                if (end < text.length) "…" else ""
+                        } else chapterHit.title
+                    }
+                }
+            }
+        }
+        if (!allMatched) continue
+        if (title.contains(phrase)) score += 50
+        if (author.contains(phrase)) score += 35
+        if (titleTokens.firstOrNull()?.startsWith(tokens.first()) == true)
+            score += 5
+        hits += LibrarySearchHit(book, score, matchedInText, snippet)
+    }
+    return hits.sortedWith(
+        compareByDescending<LibrarySearchHit> { it.score }
+            .thenBy { titleSortKey(it.book.title) })
+}
+
+// ---------------------------------------------------------------------------
+// Exact reader place (real-use fix, 2027-01-01). Progress.page carries
+// the exact page within the chapter (1-based) for EPUB reading and the
+// PDF page for PDFs; fractionInChapter stays for sync/scroll/older
+// saves. Opening the reader must never overwrite the saved place.
+
+fun readerProgress(
+    chapterIndex: Int, pageIndex: Int, pageCount: Int, previous: Progress
+): Progress {
+    val pages = pageCount.coerceAtLeast(1)
+    val page = pageIndex.coerceIn(0, pages - 1)
+    return previous.copy(
+        chapterIndex = chapterIndex.coerceAtLeast(0),
+        fractionInChapter = ((page + 0.5) / pages).coerceIn(0.0, 1.0),
+        page = page + 1
+    )
+}
+
+fun readerPageIndex(progress: Progress, pageCount: Int): Int {
+    val pages = pageCount.coerceAtLeast(1)
+    if (progress.page > 0) return (progress.page - 1).coerceIn(0, pages - 1)
+    val fraction = if (progress.fractionInChapter.isFinite())
+        progress.fractionInChapter else 0.0
+    return (fraction.coerceIn(0.0, 1.0) * pages).toInt()
+        .coerceIn(0, pages - 1)
 }

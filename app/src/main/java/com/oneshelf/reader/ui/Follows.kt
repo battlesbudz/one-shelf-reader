@@ -165,6 +165,7 @@ fun FollowsHost(vm: AppViewModel, state: LibraryState, onBack: () -> Unit) {
         busy = true
         scope.launch {
             var totalNew = 0
+            var failed = 0
             val updated = stories.map { story ->
                 val feed = withContext(Dispatchers.IO) {
                     val url = RoyalRoad.syndicationUrl(story.fictionId)
@@ -172,7 +173,7 @@ fun FollowsHost(vm: AppViewModel, state: LibraryState, onBack: () -> Unit) {
                     else runCatching { fetchText(url) }.getOrNull()
                         ?.takeIf { it.ok }?.let { RoyalRoad.parseRss(it.text) }
                 }
-                if (feed == null) story
+                if (feed == null) { failed++; story }
                 else {
                     val result = story.mergeFeed(feed, System.currentTimeMillis())
                     totalNew += result.newChapters.size
@@ -181,9 +182,18 @@ fun FollowsHost(vm: AppViewModel, state: LibraryState, onBack: () -> Unit) {
             }
             busy = false
             persist(updated)
-            vm.message.value = if (totalNew > 0)
-                "$totalNew new chapter${if (totalNew == 1) "" else "s"}."
-            else "No new chapters."
+            vm.message.value = when {
+                totalNew > 0 && failed > 0 ->
+                    "$totalNew new chapter${if (totalNew == 1) "" else "s"}. " +
+                        "$failed ${if (failed == 1) "story" else "stories"} could not be checked."
+                totalNew > 0 ->
+                    "$totalNew new chapter${if (totalNew == 1) "" else "s"}."
+                failed > 0 ->
+                    "No new chapters found, and $failed " +
+                        "${if (failed == 1) "story" else "stories"} could not be checked. " +
+                        "Check the connection and try again."
+                else -> "No new chapters."
+            }
         }
     }
 
@@ -207,9 +217,11 @@ fun FollowsHost(vm: AppViewModel, state: LibraryState, onBack: () -> Unit) {
             onOpenChapter = { chapter ->
                 val updated = story.openChapter(chapter.guid)
                 persist(stories.map { if (it.fictionId == story.fictionId) updated else it })
-                runCatching {
+                val opened = runCatching {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(chapter.link)))
-                }
+                }.isSuccess
+                if (!opened) vm.message.value =
+                    "That chapter could not be opened. No browser answered." 
             },
             onToggleRead = { chapter ->
                 val updated = if (story.isRead(chapter.guid)) story.markUnread(chapter.guid)

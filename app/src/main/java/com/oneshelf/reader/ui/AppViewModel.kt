@@ -145,8 +145,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         update { unpair(it, p.ebookId, p.audiobookId) }
     }
 
-    fun setProgress(bookId: String, progress: Progress) =
-        update { it.copy(progress = it.progress + (bookId to progress.copy(updatedAt = System.currentTimeMillis()))) }
+    fun setProgress(bookId: String, progress: Progress) {
+        val next = _state.value.copy(
+            progress = _state.value.progress +
+                (bookId to progress.copy(updatedAt = System.currentTimeMillis())))
+        _state.value = next
+        // Small immediate progress write, never queued behind
+        // whole-library saves.
+        viewModelScope.launch(saveDispatcher) { store.saveProgress(next.progress) }
+    }
+
+    /** Blocking progress flush for backgrounding (ON_STOP). */
+    fun flushProgress() {
+        runCatching { store.saveProgress(_state.value.progress) }
+    }
+
+    fun setShelfSort(sort: ShelfSort) =
+        update { it.copy(shelfSort = sort.name.lowercase()) }
+
+    fun setLastOpened(bookId: String) {
+        if (_state.value.lastOpenedBookId != bookId)
+            update { it.copy(lastOpenedBookId = bookId) }
+    }
 
     fun addBookmark(book: Book, label: String) {
         val p = _state.value.progress[book.id] ?: Progress()
@@ -179,6 +199,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         message.value = "Added \"${book.title}\" (${service.displayName})."
+    }
+
+    /** Add a borrow-only loan to the shelf (A55). Online reading
+     *  only; nothing is downloaded or converted. */
+    fun addBorrowed(title: String, author: String, loanUrl: String,
+                    coverUrl: String?) {
+        val book = com.oneshelf.reader.core.sources.borrowedBook(
+            title, author, loanUrl, coverUrl, System.currentTimeMillis())
+        if (book == null) {
+            message.value = "That borrow link was not recognized."
+            return
+        }
+        if (_state.value.externalEntries.any { it.id == book.id }) {
+            message.value = "\"${book.title}\" is already on your shelf."
+            return
+        }
+        update { it.copy(externalEntries = it.externalEntries + book) }
+        message.value = "Added \"${book.title}\" to your shelf. " +
+            "Open it to borrow and read online inside One Shelf."
     }
 
     fun setExternalProgress(bookId: String, fraction: Float) =

@@ -27,26 +27,51 @@ import com.oneshelf.reader.core.*
 import java.io.File
 
 /** One shelf card: a book, possibly paired with its other format. */
-data class ShelfEntry(val book: Book, val paired: Book?)
+data class ShelfEntry(
+    val book: Book, val paired: Book?,
+    val matchedInText: Boolean = false, val snippet: String = ""
+)
 
 fun shelfEntries(state: LibraryState, query: String, filter: ShelfFilter): List<ShelfEntry> {
     val all = state.books + state.externalEntries
-    val filtered = search(filterBooks(all, filter, state.pairings), query)
+    val filtered = filterBooks(all, filter, state.pairings)
+    // Library search ranks tokenized matches; browsing uses the chosen
+    // sort (title / author / recent). Paired formats show once.
+    val ordered: List<Pair<Book, LibrarySearchHit?>> =
+        if (query.isBlank()) {
+            sortBooks(filtered, shelfSortFrom(state.shelfSort)).map { it to null }
+        } else {
+            searchLibrary(filtered, query).map { it.book to it }
+        }
     val seen = mutableSetOf<String>()
     val out = mutableListOf<ShelfEntry>()
-    for (b in filtered) {
+    for ((b, hit) in ordered) {
         if (b.id in seen) continue
         val pairing = state.pairings.firstOrNull { it.ebookId == b.id || it.audiobookId == b.id }
         val other = pairing?.let { p ->
             all.firstOrNull { it.id == if (p.ebookId == b.id) p.audiobookId else p.ebookId }
         }
-        // Prefer showing the ebook as the card face when paired.
         val primary = if (other != null && b.kind == BookKind.AUDIOBOOK && other.kind == BookKind.EBOOK) other else b
         val secondary = if (primary == b) other else b
         seen += primary.id; secondary?.let { seen += it.id }
-        out += ShelfEntry(primary, secondary)
+        out += ShelfEntry(primary, secondary,
+            matchedInText = hit?.matchedInText == true,
+            snippet = hit?.snippet ?: "")
     }
-    return out.sortedByDescending { it.book.addedAt }
+    return out
+}
+
+/** The book to offer as Continue reading: last opened, else the most
+ *  recently progressed book with a real place saved. */
+fun continueBook(state: LibraryState): Book? {
+    val all = state.books + state.externalEntries
+    state.lastOpenedBookId.takeIf { it.isNotBlank() }
+        ?.let { id -> all.firstOrNull { it.id == id }?.let { return it } }
+    return state.progress.entries
+        .filter { (_, p) -> p.chapterIndex > 0 || p.page > 1 ||
+            p.fractionInChapter > 0.01 || p.audioPositionMs > 0 }
+        .maxByOrNull { it.value.updatedAt }
+        ?.let { (id, _) -> all.firstOrNull { it.id == id } }
 }
 
 @Composable
@@ -85,7 +110,9 @@ fun ShelfScreen(
     onVoices: () -> Unit,
     onSettings: () -> Unit,
     onSources: () -> Unit = {},
-    onFollows: () -> Unit = {}
+    onFollows: () -> Unit = {},
+    onSortChange: (ShelfSort) -> Unit = {},
+    onContinue: (Book) -> Unit = {}
 ) {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(ShelfFilter.ALL) }
@@ -130,6 +157,25 @@ fun ShelfScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
             )
+            // Free books, voices, and following live on the shelf
+            // itself, never buried in the More menu (A54).
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(onClick = onSources, Modifier.weight(1.4f),
+                    contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text("Find free books", maxLines = 1)
+                }
+                OutlinedButton(onClick = onVoices, Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text("Voices", maxLines = 1)
+                }
+                OutlinedButton(onClick = onFollows, Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text("Following", maxLines = 1)
+                }
+            }
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(
                     ShelfFilter.ALL to "All", ShelfFilter.EBOOKS to "Ebooks",
@@ -138,18 +184,93 @@ fun ShelfScreen(
                     FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(label) })
                 }
             }
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Sort:", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                listOf(
+                    ShelfSort.RECENT to "Recent", ShelfSort.TITLE to "Title",
+                    ShelfSort.AUTHOR to "Author"
+                ).forEach { (sort, label) ->
+                    FilterChip(
+                        selected = shelfSortFrom(state.shelfSort) == sort,
+                        onClick = { onSortChange(sort) },
+                        label = { Text(label) })
+                }
+            }
+            if (query.isNotBlank()) {
+                Row(
+                    Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (entries.isEmpty())
+                            "No books in your library match \"$query\"."
+                        else "${entries.size} ${if (entries.size == 1) "book" else "books"} match \"$query\"",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f))
+                    TextButton(onClick = { query = "" }) { Text("Clear search") }
+                }
+            }
+            val resume = if (query.isBlank()) continueBook(state) else null
+            if (resume != null && entries.isNotEmpty()) {
+                val place = state.progress[resume.id]
+                Card(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+                        .clickable { onContinue(resume) }
+                ) {
+                    Row(
+                        Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Continue reading", color = ShelfTeal,
+                                fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(resume.title, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                when {
+                                    resume.kind == BookKind.AUDIOBOOK ->
+                                        "Listening place saved"
+                                    place != null && place.page > 0 ->
+                                        "Chapter ${place.chapterIndex + 1}, page ${place.page}"
+                                    place != null && place.chapterIndex > 0 ->
+                                        "Chapter ${place.chapterIndex + 1}"
+                                    else -> "Pick up where you left off"
+                                },
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Button(onClick = { onContinue(resume) }) { Text("Continue") }
+                    }
+                }
+            }
             if (entries.isEmpty()) {
                 Column(
                     Modifier.fillMaxSize().padding(32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Text("Your shelf is empty.", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(8.dp))
-                    Text("Import an ebook or audiobook file to get started.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = onImport) { Text("Import book") }
+                    if (query.isNotBlank()) {
+                        Text("No matches in your library.",
+                            fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(8.dp))
+                        Text("Nothing on your shelf matches \"$query\". " +
+                            "Try the author's last name or part of the title.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(16.dp))
+                        Button(onClick = { query = "" }) { Text("Clear search") }
+                    } else {
+                        Text("Your shelf is empty.", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(8.dp))
+                        Text("Import an ebook or audiobook file to get started.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(16.dp))
+                        Button(onClick = onImport) { Text("Import book") }
+                    }
                 }
             } else if (grid) {
                 LazyVerticalGrid(
@@ -182,7 +303,10 @@ private fun entryBadges(entry: ShelfEntry): List<String> {
     else badges += when (entry.book.kind) {
         BookKind.EBOOK -> "Ebook"
         BookKind.AUDIOBOOK -> "Audiobook"
-        BookKind.EXTERNAL -> entry.book.externalService?.displayName ?: "External"
+        BookKind.EXTERNAL ->
+            if (entry.book.externalService == ExternalService.ARCHIVE)
+                "Borrowed · Internet Archive"
+            else entry.book.externalService?.displayName ?: "External"
     }
     return badges
 }
@@ -200,6 +324,14 @@ fun BookCard(entry: ShelfEntry, state: LibraryState, modifier: Modifier = Modifi
             maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
         Text(entryBadges(entry).joinToString(" · "), color = ShelfTeal, fontSize = 12.sp,
             fontWeight = FontWeight.Medium)
+        if (entry.matchedInText) {
+            Text("Found in text", color = ShelfGold, fontSize = 12.sp,
+                fontWeight = FontWeight.Bold)
+            if (entry.snippet.isNotBlank())
+                Text(entry.snippet, fontSize = 12.sp, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (progress > 0f) {
             Spacer(Modifier.height(4.dp))
             LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
@@ -221,6 +353,9 @@ fun BookRow(entry: ShelfEntry, state: LibraryState, modifier: Modifier = Modifie
                 overflow = TextOverflow.Ellipsis)
             Text(book.author, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             Text(entryBadges(entry).joinToString(" · "), color = ShelfTeal, fontSize = 12.sp)
+            if (entry.matchedInText)
+                Text("Found in text", color = ShelfGold, fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold)
             if (progress > 0f) LinearProgressIndicator(progress = { progress },
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
         }

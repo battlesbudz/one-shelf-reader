@@ -141,6 +141,13 @@ class ScreenshotTest {
             Progress(0, 0.0), emptyList(), -1, {}, {}, {}, {}, {}, {}, null, {}, {})
     }
 
+    @Test fun readerVoiceControls() = shot("17-reader-voice-controls") {
+        ReaderScreen(ebook, ReaderSettings(theme = "light"), Progress(0, 0.0),
+            emptyList(), 0, {}, {}, {}, {}, {}, {}, null, {}, {},
+            voiceState = com.oneshelf.reader.voice.VoicePlaybackState.SPEAKING,
+            onPauseVoice = {}, onResumeVoice = {})
+    }
+
     @Test fun player() = shot("10-player") {
         PlayerScreen(
             PlayerUiState(audio, isPlaying = true, positionMs = 42_000,

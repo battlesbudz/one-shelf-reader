@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.sp
 import com.oneshelf.reader.voice.PackState
 import com.oneshelf.reader.voice.VOICE_PACKS
 import com.oneshelf.reader.voice.VoicePack
+import com.oneshelf.reader.voice.VoicePlaybackState
 import com.oneshelf.reader.voice.packState
 import java.io.File
 
@@ -31,7 +32,9 @@ fun VoicesScreen(
     onPickGender: (String) -> Unit,
     onPreview: (String) -> Unit,
     onDownloadPack: (VoicePack) -> Unit,
-    onSpeed: (Float) -> Unit
+    onSpeed: (Float) -> Unit,
+    previewState: VoicePlaybackState = VoicePlaybackState.IDLE,
+    onStopPreview: () -> Unit = {}
 ) {
     Scaffold(
         topBar = {
@@ -44,6 +47,16 @@ fun VoicesScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (previewState != VoicePlaybackState.IDLE) {
+                item {
+                    Button(
+                        onClick = onStopPreview,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Stop preview") }
+                }
+            }
             item {
                 Text("Read-aloud voice", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Text(

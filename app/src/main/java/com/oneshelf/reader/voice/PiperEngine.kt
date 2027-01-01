@@ -80,8 +80,7 @@ class PiperVoiceEngine(private val pack: VoicePack, private val modelDir: File) 
     private var tts: OfflineTts? = null
     private var track: AudioTrack? = null
     private var worker: Thread? = null
-    @Volatile override var isSpeaking: Boolean = false
-        private set
+    @Volatile private var sinkActive: Boolean = false
 
     private fun ensureTts(): OfflineTts {
         tts?.let { return it }
@@ -133,7 +132,7 @@ class PiperVoiceEngine(private val pack: VoicePack, private val modelDir: File) 
             // Wait for playback to finish (or stop() to cut it short).
             val durationMs = samples.size * 1000L / sampleRate
             var waited = 0L
-            while (waited < durationMs && player.isPlaying &&
+            while (waited < durationMs && sinkActive &&
                 audioTrack.playState == AudioTrack.PLAYSTATE_PLAYING
             ) {
                 Thread.sleep(50)
@@ -146,37 +145,48 @@ class PiperVoiceEngine(private val pack: VoicePack, private val modelDir: File) 
         }
     }
 
-    private val player: SentencePlayer = SentencePlayer(synthesizer, sink, onStop = {
-        runCatching { track?.pause(); track?.flush() }
-    })
+    private val speaker = object : SentenceSpeaker {
+        override fun speak(text: String, onDone: () -> Unit, onError: () -> Unit) {
+            sinkActive = true
+            worker = thread(name = "piper-read-aloud", isDaemon = true) {
+                var failed = false
+                try {
+                    val audio = synthesizer.synthesize(text, speed)
+                    if (sinkActive && audio.samples.isNotEmpty())
+                        sink.play(audio.samples, audio.sampleRate)
+                } catch (_: Throwable) {
+                    failed = true
+                    // Synthesis failure pauses the queue with controls
+                    // reachable instead of racing or trapping.
+                    if (sinkActive) onError()
+                } finally {
+                    if (sinkActive && !failed) onDone()
+                }
+            }
+        }
+        override fun stop() {
+            sinkActive = false
+            runCatching { track?.pause(); track?.flush() }
+        }
+    }
+    private val queue = PausableSentenceQueue(speaker)
+    override val state: VoicePlaybackState get() = queue.state
 
-    fun preview(text: String, onDone: () -> Unit = {}) {
-        speakSentences(listOf(Sentence(0, text, 0, text.length)), 0, {}, onDone)
+    fun preview(text: String, onState: (VoicePlaybackState) -> Unit = {}) {
+        speakSentences(listOf(Sentence(0, text, 0, text.length)), 0, {}, onState)
     }
 
     override fun speakSentences(
         sentences: List<Sentence>, startIndex: Int,
-        onSentence: (Int) -> Unit, onDone: () -> Unit
+        onSentence: (Int) -> Unit, onState: (VoicePlaybackState) -> Unit
     ) {
-        stop()
-        isSpeaking = true
-        worker = thread(name = "piper-read-aloud", isDaemon = true) {
-            try {
-                player.play(sentences, startIndex, speed, onSentence) {
-                    isSpeaking = false
-                    onDone()
-                }
-            } catch (e: Throwable) {
-                isSpeaking = false
-                onDone()
-            }
-        }
+        queue.stop()
+        queue.start(sentences, startIndex, onSentence, onState)
     }
 
-    override fun stop() {
-        player.stop()
-        isSpeaking = false
-    }
+    override fun pause() = queue.pause()
+    override fun resume() = queue.resume()
+    override fun stop() = queue.stop()
 
     fun shutdown() {
         stop()

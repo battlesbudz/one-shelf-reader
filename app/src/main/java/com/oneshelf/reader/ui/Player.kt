@@ -4,6 +4,8 @@ import android.graphics.BitmapFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -86,7 +88,8 @@ fun PlayerScreen(
             Brush.verticalGradient(listOf(base, base.copy(alpha = 0.75f), Color(0xFF101418)))
         )
     ) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().padding(20.dp)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()
+                .verticalScroll(rememberScrollState()).padding(20.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 TextButton(onClick = onBack) { Text("Back", color = Color.White) }
                 if (onRead != null) TextButton(onClick = onRead) { Text("Read", color = Color.White) }

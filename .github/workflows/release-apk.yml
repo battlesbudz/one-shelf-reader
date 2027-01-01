@@ -2,6 +2,19 @@ name: release-apk
 
 on:
   workflow_dispatch:
+    inputs:
+      run_id:
+        description: Emulator-proof run id holding the proven APK artifact
+        required: true
+      tag:
+        description: Release tag (for example v1.0.1)
+        required: true
+      asset_name:
+        description: Unique APK filename (for example one-shelf-1.0.1.apk)
+        required: true
+      sha256:
+        description: Expected SHA-256 of the shipping APK
+        required: true
 
 permissions:
   contents: write
@@ -16,19 +29,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 53084665522 \
+          gh run download "${{ inputs.run_id }}" \
             --repo battlesbudz/one-shelf-reader \
             --name emulator-proof \
             --dir proof-artifact
           ls -la proof-artifact
-          cp proof-artifact/one-shelf-debug.apk one-shelf-1.0.apk
-          ls -l one-shelf-1.0.apk
-          echo "e88599414dc52432cae84d3adffe69cd9cd88b683b8fde346c67e3581fe0ba06  one-shelf-1.0.apk" | sha256sum -c -
-      - name: Upload APK to v1.0 release
+          cp proof-artifact/one-shelf-debug.apk "${{ inputs.asset_name }}"
+          ls -l "${{ inputs.asset_name }}"
+          echo "${{ inputs.sha256 }}  ${{ inputs.asset_name }}" | sha256sum -c -
+      - name: Create release if needed and upload APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload v1.0 one-shelf-1.0.apk \
+          if ! gh release view "${{ inputs.tag }}" \
+              --repo battlesbudz/one-shelf-reader >/dev/null 2>&1; then
+            gh release create "${{ inputs.tag }}" \
+              --repo battlesbudz/one-shelf-reader \
+              --title "One Shelf ${{ inputs.tag }}" \
+              --notes "One Shelf ${{ inputs.tag }}. Install the APK below. Voice packs download inside the app. Emulator proof run: ${{ inputs.run_id }}."
+          fi
+          gh release upload "${{ inputs.tag }}" "${{ inputs.asset_name }}" \
             --repo battlesbudz/one-shelf-reader \
             --clobber
-          gh release view v1.0 --repo battlesbudz/one-shelf-reader
+          gh release view "${{ inputs.tag }}" --repo battlesbudz/one-shelf-reader

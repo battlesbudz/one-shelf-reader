@@ -292,7 +292,8 @@ fun parseLibriVox(json: String, sourceName: String = "LibriVox"): List<SourceRes
 /**
  * Parse an Open Library search response, with borrow-only labelling:
  *  - `ebook_access = "public"` with an Internet Archive id is a public
- *    domain download (the archive's generated text PDF for that item).
+ *    domain download: the archive EPUB first, generated text PDF only
+ *    as a download fallback (A56).
  *  - `"borrowable"`, `"printdisabled"`, or a lending edition is a loan:
  *    borrowOnly, linking to the Open Library work page.
  *  - An archive id with unknown access is treated as borrow-only too:
@@ -321,8 +322,10 @@ fun parseOpenLibrary(json: String, sourceName: String = "Open Library"): List<So
             ?: jsonString(doc["lending_edition_s"])?.takeIf { it.isNotBlank() }
         val access = jsonString(doc["ebook_access"])?.lowercase()
         val workKey = jsonString(doc["key"])?.takeIf { it.startsWith("/") }
-        val workUrl = workKey?.let { "https://openlibrary.org$it" }
-            ?: (lendingId ?: iaId)?.let { "https://archive.org/details/$it" }
+        // Loans land on the Archive.org loan page itself, where the
+        // owner borrows/reads online; the work page is the fallback.
+        val workUrl = (lendingId ?: iaId)?.let { "https://archive.org/details/$it" }
+            ?: workKey?.let { "https://openlibrary.org$it" }
             ?: "https://openlibrary.org"
 
         fun result(format: String, url: String, borrowOnly: Boolean) = SourceResult(
@@ -338,7 +341,7 @@ fun parseOpenLibrary(json: String, sourceName: String = "Open Library"): List<So
 
         when {
             access == "public" && iaId != null ->
-                result("PDF", "https://archive.org/download/$iaId/${iaId}_text.pdf", borrowOnly = false)
+                result("EPUB", "https://archive.org/download/$iaId/$iaId.epub", borrowOnly = false)
             access == "borrowable" || access == "printdisabled" || lendingId != null ->
                 result("", workUrl, borrowOnly = true)
             iaId != null ->

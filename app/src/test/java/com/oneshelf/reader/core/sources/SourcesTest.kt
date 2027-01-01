@@ -251,9 +251,9 @@ class SourcesTest {
 
         val publicDomain = byTitle.getValue("Pride and Prejudice")
         assertFalse(publicDomain.borrowOnly)
-        assertEquals("PDF", publicDomain.format)
+        assertEquals("EPUB", publicDomain.format)
         assertEquals(
-            "https://archive.org/download/prideprejudice00aust/prideprejudice00aust_text.pdf",
+            "https://archive.org/download/prideprejudice00aust/prideprejudice00aust.epub",
             publicDomain.downloadUrl,
         )
         assertEquals("Jane Austen", publicDomain.author)
@@ -262,7 +262,7 @@ class SourcesTest {
         val borrowable = byTitle.getValue("A Modern Novel")
         assertTrue("Open Library loan must be borrow-only", borrowable.borrowOnly)
         assertEquals("", borrowable.format)
-        assertEquals("https://openlibrary.org/works/OL123W", borrowable.downloadUrl)
+        assertEquals("https://archive.org/details/modernnovel00auth", borrowable.downloadUrl)
 
         val printDisabled = byTitle.getValue("Restricted Text")
         assertTrue(printDisabled.borrowOnly)

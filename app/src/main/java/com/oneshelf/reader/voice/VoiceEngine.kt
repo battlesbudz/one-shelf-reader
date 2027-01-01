@@ -10,9 +10,17 @@ import java.net.URL
 import java.util.Locale
 
 interface VoiceEngine {
-    fun speakSentences(sentences: List<Sentence>, startIndex: Int, onSentence: (Int) -> Unit, onDone: () -> Unit)
+    /** State becomes SPEAKING synchronously, before any engine
+     *  callback, so Pause/Stop controls are reachable immediately. */
+    fun speakSentences(
+        sentences: List<Sentence>, startIndex: Int,
+        onSentence: (Int) -> Unit, onState: (VoicePlaybackState) -> Unit
+    )
+    fun pause()
+    fun resume()
     fun stop()
-    val isSpeaking: Boolean
+    val state: VoicePlaybackState
+    val isSpeaking: Boolean get() = state == VoicePlaybackState.SPEAKING
 }
 
 data class VoicePack(
@@ -84,17 +92,64 @@ fun classifyVoice(name: String): String {
 
 class SystemTtsEngine(context: Context) : VoiceEngine {
     private var tts: TextToSpeech? = null
-    private var ready = false
-    @Volatile override var isSpeaking: Boolean = false
-        private set
+    @Volatile private var ready = false
     private var pending: (() -> Unit)? = null
+    private var utteranceDone: (() -> Unit)? = null
+    private var utteranceError: (() -> Unit)? = null
+
+    private val speaker = object : SentenceSpeaker {
+        override fun speak(text: String, onDone: () -> Unit, onError: () -> Unit) {
+            val run: () -> Unit = {
+                utteranceDone = onDone
+                utteranceError = onError
+                val result = tts?.speak(
+                    text, TextToSpeech.QUEUE_FLUSH, null, "oneshelf-sentence")
+                if (result == TextToSpeech.ERROR) {
+                    utteranceDone = null
+                    utteranceError = null
+                    onError()
+                }
+            }
+            if (ready) run() else pending = run
+        }
+        override fun stop() {
+            pending = null
+            utteranceDone = null
+            utteranceError = null
+            tts?.stop()
+        }
+    }
+    private val queue = PausableSentenceQueue(speaker)
+    override val state: VoicePlaybackState get() = queue.state
 
     init {
         tts = TextToSpeech(context.applicationContext) { status ->
             ready = status == TextToSpeech.SUCCESS
             if (ready) {
                 tts?.language = Locale.US
+                tts?.setOnUtteranceProgressListener(
+                    object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {}
+                        override fun onDone(utteranceId: String?) {
+                            val done = utteranceDone
+                            utteranceDone = null
+                            done?.invoke()
+                        }
+                        @Deprecated("deprecated")
+                        override fun onError(utteranceId: String?) {
+                            val error = utteranceError
+                            utteranceDone = null
+                            utteranceError = null
+                            error?.invoke()
+                        }
+                    })
                 pending?.invoke(); pending = null
+            } else {
+                val error = utteranceError
+                pending = null
+                utteranceDone = null
+                utteranceError = null
+                error?.invoke()
             }
         }
     }
@@ -114,42 +169,21 @@ class SystemTtsEngine(context: Context) : VoiceEngine {
         tts?.setSpeechRate(speed.coerceIn(0.5f, 2.5f))
     }
 
-    fun preview(text: String) {
-        val run: () -> Unit = { tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "preview") }
-        if (ready) run() else pending = run
+    fun preview(text: String, onState: (VoicePlaybackState) -> Unit = {}) {
+        speakSentences(listOf(Sentence(0, text, 0, text.length)), 0, {}, onState)
     }
 
     override fun speakSentences(
         sentences: List<Sentence>, startIndex: Int,
-        onSentence: (Int) -> Unit, onDone: () -> Unit
+        onSentence: (Int) -> Unit, onState: (VoicePlaybackState) -> Unit
     ) {
-        val run: () -> Unit = runBlock@{
-            val engine = tts ?: return@runBlock
-            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {
-                    isSpeaking = true
-                    utteranceId?.toIntOrNull()?.let(onSentence)
-                }
-                override fun onDone(utteranceId: String?) {
-                    val idx = utteranceId?.toIntOrNull() ?: return
-                    if (idx >= sentences.lastIndex) { isSpeaking = false; onDone() }
-                }
-                @Deprecated("deprecated") override fun onError(utteranceId: String?) {
-                    isSpeaking = false; onDone()
-                }
-            })
-            sentences.drop(startIndex.coerceAtLeast(0)).forEach { sentence ->
-                engine.speak(sentence.text, TextToSpeech.QUEUE_ADD, null, sentence.index.toString())
-            }
-            isSpeaking = true
-        }
-        if (ready) run() else pending = run
+        queue.stop()
+        queue.start(sentences, startIndex, onSentence, onState)
     }
 
-    override fun stop() {
-        tts?.stop()
-        isSpeaking = false
-    }
+    override fun pause() = queue.pause()
+    override fun resume() = queue.resume()
+    override fun stop() = queue.stop()
 
     fun shutdown() {
         stop()

@@ -7,7 +7,13 @@ import androidx.compose.animation.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerInputChange
+import com.oneshelf.reader.voice.VoicePlaybackState
+import kotlin.math.abs
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -56,6 +62,51 @@ fun highlightedText(text: String, sentences: List<Sentence>, activeIndex: Int): 
     }
 }
 
+/**
+ * Real page-turn gesture (2027-01-01 fix): horizontal drag follows the
+ * finger via [onDragOffset]; releasing past the threshold turns the
+ * page, a short tap on the left/right third also turns, anything else
+ * springs back. Tap zones alone were undiscoverable and there was no
+ * swipe at all in 1.0.
+ */
+fun Modifier.pageTurnGestures(
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onDragOffset: (Float) -> Unit
+): Modifier = pointerInput(onNext, onPrevious) {
+    val threshold = 72.dp.toPx()
+    awaitPointerEventScope {
+        while (true) {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val startX = down.position.x
+            val startTime = down.uptimeMillis
+            var dragX = 0f
+            var up: PointerInputChange? = null
+            drag(down.id) { change ->
+                dragX = change.position.x - startX
+                if (abs(dragX) > viewConfiguration.touchSlop) {
+                    change.consume()
+                    onDragOffset(dragX.coerceIn(-size.width * 0.6f, size.width * 0.6f))
+                }
+                up = change
+            }
+            onDragOffset(0f)
+            val elapsed = (up?.uptimeMillis ?: startTime) - startTime
+            when {
+                dragX <= -threshold -> onNext()
+                dragX >= threshold -> onPrevious()
+                abs(dragX) <= viewConfiguration.touchSlop && elapsed < 400 -> {
+                    val third = size.width / 3f
+                    when {
+                        startX < third -> onPrevious()
+                        startX > third * 2 -> onNext()
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalAnimationApi::class)
 @Composable
 fun ReaderScreen(
@@ -72,8 +123,12 @@ fun ReaderScreen(
     onRemoveBookmark: (Bookmark) -> Unit,
     onListen: (() -> Unit)?,
     onReadAloud: (chapterIndex: Int) -> Unit,
-    onStopReadAloud: () -> Unit
+    onStopReadAloud: () -> Unit,
+    voiceState: VoicePlaybackState = VoicePlaybackState.IDLE,
+    onPauseVoice: () -> Unit = {},
+    onResumeVoice: () -> Unit = {}
 ) {
+    BackHandler { onBack() }
     val colors = readerColors(settings.theme)
     var chapterIndex by remember(book.id) {
         mutableIntStateOf(initialProgress.chapterIndex.coerceIn(0, (book.chapters.size - 1).coerceAtLeast(0)))
@@ -84,22 +139,46 @@ fun ReaderScreen(
     val chapter = book.chapters.getOrNull(chapterIndex)
     val charsPerPage = (1400 * (18f / settings.fontSizeSp)).toInt().coerceIn(500, 3000)
     val pages = remember(chapterIndex, charsPerPage) { paginate(chapter?.text ?: "", charsPerPage) }
-    var pageIndex by remember(book.id, chapterIndex) {
-        mutableIntStateOf(
-            if (chapterIndex == initialProgress.chapterIndex)
-                (initialProgress.fractionInChapter * pages.size).toInt().coerceIn(0, pages.lastIndex.coerceAtLeast(0))
-            else 0
-        )
+    // Exact saved page within the chapter (Progress.page), restored on
+    // entry; navigation below is the only thing that moves it.
+    var pageIndex by remember(book.id) {
+        mutableIntStateOf(readerPageIndex(initialProgress, pages.size))
     }
+    var pendingLastPage by remember(book.id) { mutableStateOf(false) }
+    var dragOffset by remember(book.id) { mutableFloatStateOf(0f) }
     val sentences = remember(chapterIndex) { segmentSentences(chapter?.text ?: "") }
 
-    fun report() {
-        val fraction = if (settings.paged && pages.isNotEmpty())
-            (pageIndex + 0.5) / pages.size else initialProgress.fractionInChapter
-        onProgress(Progress(chapterIndex, fraction.coerceIn(0.0, 1.0),
-            initialProgress.audioPositionMs, initialProgress.page))
+    fun goNextPage() {
+        when {
+            pageIndex < pages.lastIndex -> pageIndex++
+            chapterIndex < book.chapters.lastIndex -> {
+                chapterIndex++; pageIndex = 0
+            }
+        }
     }
-    LaunchedEffect(chapterIndex, pageIndex) { report() }
+    fun goPreviousPage() {
+        when {
+            pageIndex > 0 -> pageIndex--
+            chapterIndex > 0 -> { chapterIndex--; pendingLastPage = true }
+        }
+    }
+    LaunchedEffect(chapterIndex, pages.size) {
+        if (pendingLastPage) {
+            pageIndex = pages.lastIndex.coerceAtLeast(0)
+            pendingLastPage = false
+        }
+    }
+    // Report only real movement: opening the reader must never
+    // overwrite the saved place (1.0 reported on entry).
+    var reportedOnce by remember(book.id) { mutableStateOf(false) }
+    LaunchedEffect(chapterIndex, pageIndex) {
+        if (!reportedOnce) { reportedOnce = true; return@LaunchedEffect }
+        if (pendingLastPage) return@LaunchedEffect
+        if (settings.paged) {
+            onProgress(readerProgress(chapterIndex, pageIndex, pages.size,
+                initialProgress))
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -116,22 +195,64 @@ fun ReaderScreen(
             )
         },
         bottomBar = {
-            Surface(color = colors.bg) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(onClick = onAddBookmark) { Text("Bookmark", color = colors.fg) }
-                    TextButton(onClick = { showBookmarks = true }) { Text("Marks", color = colors.fg) }
-                    if (speakingSentence >= 0)
-                        TextButton(onClick = onStopReadAloud) { Text("Stop voice", color = colors.fg) }
-                    else
-                        TextButton(onClick = { onReadAloud(chapterIndex) }) { Text("Read aloud", color = colors.fg) }
-                    Text(
-                        "Chapter ${chapterIndex + 1} of ${book.chapters.size.coerceAtLeast(1)}",
-                        color = colors.fg.copy(alpha = 0.7f), fontSize = 12.sp
-                    )
+            Column {
+                // Read-aloud controls: visible from the moment speech
+                // starts (voiceState is set synchronously), never gated
+                // on engine callbacks, never under the snackbar.
+                if (voiceState != VoicePlaybackState.IDLE) {
+                    Surface(color = ShelfTeal) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (voiceState == VoicePlaybackState.PAUSED)
+                                    "Voice paused" else "Reading aloud",
+                                color = Color.White, fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (voiceState == VoicePlaybackState.PAUSED) {
+                                    Button(onClick = onResumeVoice) {
+                                        Text("Resume voice")
+                                    }
+                                } else {
+                                    Button(onClick = onPauseVoice) {
+                                        Text("Pause voice")
+                                    }
+                                }
+                                Button(
+                                    onClick = onStopReadAloud,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.error)
+                                ) { Text("Stop voice") }
+                            }
+                        }
+                    }
+                }
+                Surface(color = colors.bg) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = onAddBookmark) {
+                            Text("Bookmark", color = colors.fg)
+                        }
+                        TextButton(onClick = { showBookmarks = true }) {
+                            Text("Marks", color = colors.fg)
+                        }
+                        TextButton(onClick = {
+                            onSettings(settings.copy(paged = !settings.paged))
+                        }) {
+                            Text(if (settings.paged) "Scroll" else "Pages",
+                                color = colors.fg)
+                        }
+                        if (voiceState == VoicePlaybackState.IDLE)
+                            TextButton(onClick = { onReadAloud(chapterIndex) }) {
+                                Text("Read aloud", color = colors.fg)
+                            }
+                    }
                 }
             }
         }
@@ -170,39 +291,32 @@ fun ReaderScreen(
                             lineHeight = (settings.fontSizeSp * settings.lineSpacing).sp,
                             fontFamily = readerFont(settings.fontChoice),
                             modifier = Modifier.fillMaxSize().padding(vertical = 16.dp)
-                                .pointerInput(chapterIndex, pageIndex) {
-                                    detectTapGestures { offset ->
-                                        val third = size.width / 3f
-                                        when {
-                                            offset.x < third -> {
-                                                if (pageIndex > 0) pageIndex--
-                                                else if (chapterIndex > 0) chapterIndex--
-                                            }
-                                            offset.x > third * 2 -> {
-                                                if (pageIndex < pages.lastIndex) pageIndex++
-                                                else if (chapterIndex < book.chapters.lastIndex) chapterIndex++
-                                            }
-                                        }
-                                    }
-                                }
+                                .graphicsLayer { translationX = dragOffset }
+                                .pageTurnGestures(
+                                    onNext = { goNextPage() },
+                                    onPrevious = { goPreviousPage() },
+                                    onDragOffset = { dragOffset = it }
+                                )
                         )
                     }
                     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(onClick = {
-                            if (pageIndex > 0) pageIndex-- else if (chapterIndex > 0) chapterIndex--
-                        }) { Text("Previous", color = colors.fg) }
-                        Text("Page ${pageIndex + 1} of ${pages.size}",
+                        TextButton(onClick = { goPreviousPage() }) {
+                            Text("Previous", color = colors.fg)
+                        }
+                        Text("Chapter ${chapterIndex + 1} · Page ${pageIndex + 1} of ${pages.size}",
                             color = colors.fg.copy(alpha = 0.7f), fontSize = 12.sp,
                             modifier = Modifier.align(Alignment.CenterVertically))
-                        TextButton(onClick = {
-                            if (pageIndex < pages.lastIndex) pageIndex++
-                            else if (chapterIndex < book.chapters.lastIndex) chapterIndex++
-                        }) { Text("Next", color = colors.fg) }
+                        TextButton(onClick = { goNextPage() }) {
+                            Text("Next", color = colors.fg)
+                        }
                     }
                 }
             } else {
-                val listState = rememberLazyListState()
+                val listState = rememberLazyListState(
+                    initialFirstVisibleItemIndex =
+                        (initialProgress.fractionInChapter * sentences.size)
+                            .toInt().coerceIn(0, sentences.size.coerceAtLeast(0)))
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize().padding(horizontal = settings.marginDp.dp),
@@ -228,20 +342,28 @@ fun ReaderScreen(
                     item {
                         Row(Modifier.fillMaxWidth().padding(top = 24.dp),
                             horizontalArrangement = Arrangement.SpaceBetween) {
-                            TextButton(onClick = { if (chapterIndex > 0) chapterIndex-- }) {
+                            TextButton(onClick = { if (chapterIndex > 0) { chapterIndex--; pageIndex = 0 } }) {
                                 Text("Previous chapter", color = colors.fg)
                             }
                             TextButton(onClick = {
-                                if (chapterIndex < book.chapters.lastIndex) chapterIndex++
+                                if (chapterIndex < book.chapters.lastIndex) {
+                                    chapterIndex++; pageIndex = 0
+                                }
                             }) { Text("Next chapter", color = colors.fg) }
                         }
                     }
                 }
+                var scrollReportedOnce by remember(book.id) { mutableStateOf(false) }
                 LaunchedEffect(listState.firstVisibleItemIndex) {
+                    if (!scrollReportedOnce) {
+                        scrollReportedOnce = true
+                        return@LaunchedEffect
+                    }
                     if (sentences.isNotEmpty()) {
                         val fraction = listState.firstVisibleItemIndex.toDouble() / sentences.size
-                        onProgress(Progress(chapterIndex, fraction.coerceIn(0.0, 1.0),
-                            initialProgress.audioPositionMs, initialProgress.page))
+                        val approxPage = (fraction * pages.size).toInt()
+                        onProgress(readerProgress(chapterIndex, approxPage,
+                            pages.size, initialProgress))
                     }
                 }
             }
@@ -260,7 +382,8 @@ fun ReaderScreen(
                     ListItem(
                         headlineContent = { Text(ch.title.ifBlank { "Chapter ${index + 1}" }) },
                         modifier = Modifier.clickable {
-                            chapterIndex = index; showChapters = false
+                            chapterIndex = index; pageIndex = 0
+                            showChapters = false
                         }
                     )
                 }
@@ -284,6 +407,7 @@ fun ReaderScreen(
                         },
                         modifier = Modifier.clickable {
                             chapterIndex = bm.progress.chapterIndex
+                            pageIndex = (bm.progress.page - 1).coerceAtLeast(0)
                             onJumpBookmark(bm); showBookmarks = false
                         }
                     )
@@ -363,9 +487,19 @@ fun PdfReaderScreen(
     onBack: () -> Unit, onProgress: (Progress) -> Unit
 ) {
     val colors = readerColors(settings.theme)
-    var page by remember(book.id) { mutableIntStateOf(initialPage.coerceAtLeast(1)) }
+    var page by remember(book.id) {
+        mutableIntStateOf(initialPage.coerceIn(1, book.pageCount.coerceAtLeast(1)))
+    }
+    var dragOffset by remember(book.id) { mutableFloatStateOf(0f) }
     val bitmap = remember(book.id, page) { renderPdfPage(book.sourceUri, page - 1) }
-    LaunchedEffect(page) { onProgress(Progress(page = page)) }
+    var reportedOnce by remember(book.id) { mutableStateOf(false) }
+    LaunchedEffect(page) {
+        if (!reportedOnce) { reportedOnce = true; return@LaunchedEffect }
+        onProgress(Progress(page = page))
+    }
+    BackHandler { onBack() }
+    fun goNext() { if (page < book.pageCount) page++ }
+    fun goPrevious() { if (page > 1) page-- }
     Scaffold(
         topBar = {
             TopAppBar(title = { Text(book.title, maxLines = 1) },
@@ -378,7 +512,12 @@ fun PdfReaderScreen(
             horizontalAlignment = Alignment.CenterHorizontally) {
             if (bitmap != null) {
                 Image(bitmap.asImageBitmap(), contentDescription = "Page $page",
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(12.dp))
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(12.dp)
+                        .graphicsLayer { translationX = dragOffset }
+                        .pageTurnGestures(
+                            onNext = { goNext() },
+                            onPrevious = { goPrevious() },
+                            onDragOffset = { dragOffset = it }))
             } else {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Text("This page could not be shown.", color = colors.fg)
@@ -387,9 +526,9 @@ fun PdfReaderScreen(
             Row(Modifier.fillMaxWidth().padding(8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { if (page > 1) page-- }) { Text("Previous", color = colors.fg) }
+                TextButton(onClick = { goPrevious() }) { Text("Previous", color = colors.fg) }
                 Text("Page $page of ${book.pageCount.coerceAtLeast(1)}", color = colors.fg)
-                TextButton(onClick = { if (page < book.pageCount) page++ }) { Text("Next", color = colors.fg) }
+                TextButton(onClick = { goNext() }) { Text("Next", color = colors.fg) }
             }
         }
     }

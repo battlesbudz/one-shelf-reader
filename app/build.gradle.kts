@@ -3,7 +3,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id(
 android {
     namespace = "com.oneshelf.reader"
     compileSdk = 35
-    defaultConfig { applicationId = "com.oneshelf.reader"; minSdk = 31; targetSdk = 35; ndk { abiFilters += (project.findProperty("oneshelf.abis") as String? ?: "arm64-v8a").split(",") }; versionCode = 1; versionName = "1.0"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    defaultConfig { applicationId = "com.oneshelf.reader"; minSdk = 31; targetSdk = 35; ndk { abiFilters += (project.findProperty("oneshelf.abis") as String? ?: "arm64-v8a").split(",") }; versionCode = 2; versionName = "1.0.1"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     testOptions { unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

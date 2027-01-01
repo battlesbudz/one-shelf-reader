@@ -16,6 +16,11 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -34,7 +39,9 @@ import com.oneshelf.reader.ui.*
 import com.oneshelf.reader.voice.EngineChoice
 import com.oneshelf.reader.voice.PiperVoiceEngine
 import com.oneshelf.reader.voice.SystemTtsEngine
+import com.oneshelf.reader.voice.VoiceEngine
 import com.oneshelf.reader.voice.VoicePack
+import com.oneshelf.reader.voice.VoicePlaybackState
 import com.oneshelf.reader.voice.decideReadAloudEngine
 import com.oneshelf.reader.voice.installVoicePack
 import kotlinx.coroutines.Dispatchers
@@ -48,11 +55,46 @@ sealed interface Screen {
     data class Detail(val bookId: String) : Screen
     data class Reader(val bookId: String) : Screen
     data class Player(val bookId: String) : Screen
+    data class BorrowedReader(val bookId: String,
+                              val details: Boolean = false) : Screen
     data object Voices : Screen
     data object Settings : Screen
     data object Sources : Screen
     data object Follows : Screen
 }
+
+private val screenSaver = Saver<Screen, String>(
+    save = { screen ->
+        when (screen) {
+            is Screen.Shelf -> "shelf"
+            is Screen.Detail -> "detail:${screen.bookId}"
+            is Screen.Reader -> "reader:${screen.bookId}"
+            is Screen.Player -> "player:${screen.bookId}"
+            is Screen.BorrowedReader ->
+                if (screen.details) "borrowed-details:${screen.bookId}"
+                else "borrowed:${screen.bookId}"
+            is Screen.Voices -> "voices"
+            is Screen.Settings -> "settings"
+            is Screen.Sources -> "sources"
+            is Screen.Follows -> "follows"
+        }
+    },
+    restore = { key ->
+        when {
+            key.startsWith("detail:") -> Screen.Detail(key.removePrefix("detail:"))
+            key.startsWith("reader:") -> Screen.Reader(key.removePrefix("reader:"))
+            key.startsWith("player:") -> Screen.Player(key.removePrefix("player:"))
+            key.startsWith("borrowed-details:") ->
+                Screen.BorrowedReader(key.removePrefix("borrowed-details:"), details = true)
+            key.startsWith("borrowed:") -> Screen.BorrowedReader(key.removePrefix("borrowed:"))
+            key == "voices" -> Screen.Voices
+            key == "settings" -> Screen.Settings
+            key == "sources" -> Screen.Sources
+            key == "follows" -> Screen.Follows
+            else -> Screen.Shelf
+        }
+    }
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,9 +111,16 @@ fun App(vm: AppViewModel = viewModel()) {
     val pairPrompt by vm.pairPrompt.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    var screen by remember { mutableStateOf<Screen>(Screen.Shelf) }
+    // Screen survives leaving/returning and process death: reopening
+    // the app returns to the book/screen left open, not the shelf.
+    var screen by rememberSaveable(stateSaver = screenSaver) {
+        mutableStateOf<Screen>(Screen.Shelf)
+    }
     var showAddExternal by remember { mutableStateOf(false) }
     var speakingSentence by remember { mutableIntStateOf(-1) }
+    var voiceState by remember { mutableStateOf(VoicePlaybackState.IDLE) }
+    var previewState by remember { mutableStateOf(VoicePlaybackState.IDLE) }
+    var activeEngine by remember { mutableStateOf<VoiceEngine?>(null) }
     val tts = remember { SystemTtsEngine(context) }
     val voicesDir = remember { File(context.filesDir, "voices") }
     var piper by remember { mutableStateOf<PiperVoiceEngine?>(null) }
@@ -94,7 +143,25 @@ fun App(vm: AppViewModel = viewModel()) {
     }
 
     fun stopReadAloud() {
-        tts.stop(); piper?.stop(); speakingSentence = -1
+        activeEngine?.stop(); tts.stop(); piper?.stop()
+        speakingSentence = -1; voiceState = VoicePlaybackState.IDLE
+        previewState = VoicePlaybackState.IDLE
+    }
+    fun pauseReadAloud() { activeEngine?.pause() }
+    fun resumeReadAloud() { activeEngine?.resume() }
+
+    // Backgrounding pauses the voice (never trapped speech) and flushes
+    // the saved place to disk immediately.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                if (voiceState == VoicePlaybackState.SPEAKING) pauseReadAloud()
+                vm.flushProgress()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     var controller by remember { mutableStateOf<MediaController?>(null) }
@@ -197,6 +264,12 @@ fun App(vm: AppViewModel = viewModel()) {
     }
 
     fun openExternal(book: Book) {
+        // Borrowed loans read online inside One Shelf (A55).
+        if (book.externalService == ExternalService.ARCHIVE) {
+            vm.setLastOpened(book.id)
+            screen = Screen.BorrowedReader(book.id)
+            return
+        }
         val pkg = book.externalService?.packageName ?: return
         val intent = context.packageManager.getLaunchIntentForPackage(pkg)
         if (intent != null) context.startActivity(intent)
@@ -207,39 +280,55 @@ fun App(vm: AppViewModel = viewModel()) {
         val chapter = book.chapters.getOrNull(chapterIndex) ?: return
         val sentences = segmentSentences(chapter.text)
         val gender = state.voiceChoice.ifBlank { "female" }
+        stopReadAloud()
+        // Controls show immediately: state is set before the engine
+        // starts, not when its first callback arrives.
+        voiceState = VoicePlaybackState.SPEAKING
+        val onState: (VoicePlaybackState) -> Unit = { next ->
+            voiceState = next
+            if (next == VoicePlaybackState.IDLE) speakingSentence = -1
+        }
         when (val choice = decideReadAloudEngine(gender, voicesDir)) {
             is EngineChoice.Piper -> {
                 val engine = piperFor(choice)
                 engine.speed = voiceSpeed
+                activeEngine = engine
                 engine.speakSentences(sentences, 0,
                     onSentence = { speakingSentence = it },
-                    onDone = { speakingSentence = -1 })
+                    onState = onState)
             }
             is EngineChoice.SystemVoice -> {
                 // Never a silent swap: say plainly why the system voice speaks.
                 vm.message.value = choice.reason
                 tts.selectGender(gender)
                 tts.setSpeed(voiceSpeed)
+                activeEngine = tts
                 tts.speakSentences(sentences, 0,
                     onSentence = { speakingSentence = it },
-                    onDone = { speakingSentence = -1 })
+                    onState = onState)
             }
         }
+        vm.setLastOpened(book.id)
         screen = Screen.Reader(book.id)
     }
 
     fun previewVoice(gender: String) {
+        stopReadAloud()
+        previewState = VoicePlaybackState.SPEAKING
+        val onState: (VoicePlaybackState) -> Unit = { previewState = it }
         when (val choice = decideReadAloudEngine(gender, voicesDir)) {
             is EngineChoice.Piper -> {
                 val engine = piperFor(choice)
                 engine.speed = voiceSpeed
-                engine.preview(VOICE_PREVIEW_TEXT)
+                activeEngine = engine
+                engine.preview(VOICE_PREVIEW_TEXT, onState)
             }
             is EngineChoice.SystemVoice -> {
                 vm.message.value = choice.reason
                 tts.selectGender(gender)
                 tts.setSpeed(voiceSpeed)
-                tts.preview(VOICE_PREVIEW_TEXT)
+                activeEngine = tts
+                tts.preview(VOICE_PREVIEW_TEXT, onState)
             }
         }
     }
@@ -248,7 +337,7 @@ fun App(vm: AppViewModel = viewModel()) {
         when (val current = screen) {
             is Screen.Shelf -> ShelfScreen(
                 state = state,
-                onOpen = { entry -> screen = Screen.Detail(entry.book.id) },
+                onOpen = { entry -> vm.setLastOpened(entry.book.id); screen = Screen.Detail(entry.book.id) },
                 onImport = {
                     importLauncher.launch(arrayOf(
                         "application/epub+zip", "application/pdf",
@@ -259,7 +348,18 @@ fun App(vm: AppViewModel = viewModel()) {
                 onVoices = { screen = Screen.Voices },
                 onSettings = { screen = Screen.Settings },
                 onSources = { screen = Screen.Sources },
-                onFollows = { screen = Screen.Follows }
+                onFollows = { screen = Screen.Follows },
+                onSortChange = { vm.setShelfSort(it) },
+                onContinue = { book ->
+                    vm.setLastOpened(book.id)
+                    screen = when {
+                        book.kind == BookKind.AUDIOBOOK -> Screen.Player(book.id)
+                        book.externalService == ExternalService.ARCHIVE ->
+                            Screen.BorrowedReader(book.id)
+                        book.kind == BookKind.EXTERNAL -> Screen.Detail(book.id)
+                        else -> Screen.Reader(book.id)
+                    }
+                }
             )
             is Screen.Detail -> {
                 val book = vm.book(current.bookId)
@@ -267,12 +367,16 @@ fun App(vm: AppViewModel = viewModel()) {
                 else BookDetailScreen(
                     entry = ShelfEntry(book, vm.pairedWith(book)), state = state,
                     onBack = { screen = Screen.Shelf },
-                    onRead = { screen = Screen.Reader(it.id) },
-                    onListen = { screen = Screen.Player(it.id) },
+                    onRead = { vm.setLastOpened(it.id); screen = Screen.Reader(it.id) },
+                    onListen = { vm.setLastOpened(it.id); screen = Screen.Player(it.id) },
                     onReadAloud = { b ->
                         readAloud(b, (state.progress[b.id] ?: Progress()).chapterIndex)
                     },
                     onOpenExternal = ::openExternal,
+                    onOpenLoanDetails = { b ->
+                        vm.setLastOpened(b.id)
+                        screen = Screen.BorrowedReader(b.id, details = true)
+                    },
                     onExternalProgress = { b, f -> vm.setExternalProgress(b.id, f) },
                     onPairWith = { other ->
                         if (book.kind == BookKind.EBOOK) vm.manualPair(book.id, other.id)
@@ -282,6 +386,14 @@ fun App(vm: AppViewModel = viewModel()) {
                     onRemove = { vm.removeBook(it); screen = Screen.Shelf }
                 )
             }
+            is Screen.BorrowedReader -> {
+                val book = vm.book(current.bookId)
+                if (book == null) screen = Screen.Shelf
+                else BorrowedReaderScreen(
+                    book = book,
+                    onBack = { screen = Screen.Detail(book.id) },
+                    startAtDetails = current.details)
+            }
             is Screen.Reader -> {
                 val book = vm.book(current.bookId)
                 when {
@@ -290,7 +402,7 @@ fun App(vm: AppViewModel = viewModel()) {
                         book = book,
                         initialPage = state.progress[book.id]?.page ?: 1,
                         settings = state.readerSettings,
-                        onBack = { screen = Screen.Detail(book.id) },
+                        onBack = { stopReadAloud(); screen = Screen.Detail(book.id) },
                         onProgress = { vm.setProgress(book.id, it) }
                     )
                     else -> ReaderScreen(
@@ -299,7 +411,10 @@ fun App(vm: AppViewModel = viewModel()) {
                         initialProgress = state.progress[book.id] ?: Progress(),
                         bookmarks = state.bookmarks.filter { it.bookId == book.id },
                         speakingSentence = speakingSentence,
-                        onBack = { screen = Screen.Detail(book.id) },
+                        voiceState = voiceState,
+                        onPauseVoice = { pauseReadAloud() },
+                        onResumeVoice = { resumeReadAloud() },
+                        onBack = { stopReadAloud(); screen = Screen.Detail(book.id) },
                         onProgress = { vm.setProgress(book.id, it) },
                         onSettings = { vm.setReaderSettings(it) },
                         onAddBookmark = {
@@ -352,6 +467,8 @@ fun App(vm: AppViewModel = viewModel()) {
                     onBack = { screen = Screen.Shelf },
                     onPickGender = { picked -> vm.setVoiceChoice(picked) },
                     onPreview = { picked -> previewVoice(picked) },
+                    previewState = previewState,
+                    onStopPreview = { stopReadAloud() },
                     onSpeed = { speed ->
                         voiceSpeed = speed
                         context.getSharedPreferences("oneshelf", 0).edit()
@@ -395,7 +512,7 @@ fun App(vm: AppViewModel = viewModel()) {
             is Screen.Follows -> FollowsHost(vm = vm, state = state,
                 onBack = { screen = Screen.Shelf })
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp))
+        SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).padding(16.dp))
     }
 
     if (showAddExternal) {
@@ -511,7 +628,10 @@ fun PlayerHost(
         bookmarks = state.bookmarks.filter { it.bookId == book.id },
         onBack = onBack,
         onPlayPause = {
-            controller?.let { c ->
+            val c = controller
+            if (c == null) {
+                vm.message.value = "The player is still starting. Try again in a moment."
+            } else {
                 if (c.isPlaying) c.pause() else c.play()
                 isPlaying = !isPlaying
             }

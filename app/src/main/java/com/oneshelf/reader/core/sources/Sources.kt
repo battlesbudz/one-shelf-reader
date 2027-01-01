@@ -411,3 +411,24 @@ internal object SourcesJson {
         }
     }
 }
+
+/**
+ * Plain per-source search failure (real-use fix, 2027-01-01): a source
+ * that fails must say so by name instead of silently contributing zero
+ * results. Empty string means no error.
+ */
+fun sourceErrorMessage(sourceName: String, status: Int?, error: Throwable?): String =
+    when {
+        status != null && status in 200..299 -> ""
+        status == 401 || status == 403 ->
+            "$sourceName needs an account or patron login (answered $status), so it was skipped."
+        status == 404 -> "$sourceName found nothing for that search (answered 404)."
+        status != null -> "$sourceName answered $status and was skipped."
+        error is java.net.SocketTimeoutException ->
+            "$sourceName took too long to answer and was skipped."
+        error is java.net.UnknownHostException ->
+            "$sourceName could not be reached. Check the connection and try again."
+        error != null ->
+            "$sourceName could not be reached (${error.javaClass.simpleName}) and was skipped."
+        else -> ""
+    }

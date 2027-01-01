@@ -9,7 +9,9 @@ data class ReaderSettings(val theme:String="light",val paged:Boolean=true,val an
 data class PlayerSettings(val speed:Float=1f,val skipBackSec:Int=15,val skipForwardSec:Int=30)
 data class Pairing(val ebookId:String,val audiobookId:String,val syncOffsetFraction:Double=0.0,val pinnedAnchors:List<PinnedAnchor> = emptyList())
 data class PinnedAnchor(val audioMs:Long,val chapterIndex:Int,val fraction:Double)
-data class LibraryState(val books:List<Book> = emptyList(),val progress:Map<String,Progress> = emptyMap(),val bookmarks:List<Bookmark> = emptyList(),val pairings:List<Pairing> = emptyList(),val readerSettings:ReaderSettings=ReaderSettings(),val playerSettings:Map<String,PlayerSettings> = emptyMap(),val voiceChoice:String="",val externalEntries:List<Book> = emptyList())
+data class LibraryState(val books:List<Book> = emptyList(),val progress:Map<String,Progress> = emptyMap(),val bookmarks:List<Bookmark> = emptyList(),val pairings:List<Pairing> = emptyList(),val readerSettings:ReaderSettings=ReaderSettings(),val playerSettings:Map<String,PlayerSettings> = emptyMap(),val voiceChoice:String="",val externalEntries:List<Book> = emptyList(),val shelfSort:String="recent",val lastOpenedBookId:String="")
+enum class ShelfSort { RECENT, TITLE, AUTHOR }
+fun shelfSortFrom(value:String):ShelfSort=when(value.lowercase()){"title"->ShelfSort.TITLE;"author"->ShelfSort.AUTHOR;else->ShelfSort.RECENT}
 enum class ShelfFilter { ALL, EBOOKS, AUDIOBOOKS, EXTERNAL }
 enum class MatchStrength { STRONG, WEAK, NONE }
-enum class ExternalService(val packageName:String,val displayName:String) { NOOK("bn.ereader","Nook"), KINDLE("com.amazon.kindle","Kindle"), AUDIBLE("com.audible.application","Audible"), LIBBY("com.overdrive.mobile.android.libby","Libby") }
+enum class ExternalService(val packageName:String,val displayName:String) { NOOK("bn.ereader","Nook"), KINDLE("com.amazon.kindle","Kindle"), AUDIBLE("com.audible.application","Audible"), LIBBY("com.overdrive.mobile.android.libby","Libby"), ARCHIVE("","Internet Archive") }

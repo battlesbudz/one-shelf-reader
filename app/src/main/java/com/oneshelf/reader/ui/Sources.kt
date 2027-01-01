@@ -21,10 +21,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.oneshelf.reader.core.LibraryState
 import com.oneshelf.reader.core.sources.*
 import com.oneshelf.reader.net.fetch
+import com.oneshelf.reader.net.fetchSearchText
 import com.oneshelf.reader.net.fetchText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -42,69 +44,109 @@ fun saveSources(context: Context, sources: List<BookSource>) {
         .putString("sources", exportSourcesJson(sources)).apply()
 }
 
-suspend fun searchOneSource(source: BookSource, query: String): Pair<BookSource, List<SourceResult>> =
+/** One source's search outcome: results, or a plain named error.
+ *  Failures are never swallowed as an empty list (2027-01-01 fix). */
+data class SourceSearchOutcome(
+    val source: BookSource,
+    val results: List<SourceResult> = emptyList(),
+    val error: String = ""
+)
+
+suspend fun searchOneSource(source: BookSource, query: String): SourceSearchOutcome =
     withContext(Dispatchers.IO) {
-        val results = runCatching {
-            when (source.builtinKey) {
-                "gutenberg" -> parseGutendex(fetchText(searchUrlFor(source, query)!!).text)
-                "librivox" -> {
-                    // LibriVox title search needs a near-exact title and
-                    // answers 404 for partials; fall back to author search.
-                    val byTitle = fetchText(searchUrlFor(source, query)!!)
-                    if (byTitle.ok) parseLibriVox(byTitle.text)
-                    else {
-                        val byAuthor = fetchText(
-                            "https://librivox.org/api/feed/audiobooks/?format=json&extended=1&author=" +
-                                percentEncode(query.trim()))
-                        if (byAuthor.ok) parseLibriVox(byAuthor.text) else emptyList()
-                    }
-                }
-                "open-library" -> parseOpenLibrary(fetchText(searchUrlFor(source, query)!!).text)
-                "wikisource" -> parseWikisource(fetchText(searchUrlFor(source, query)!!).text)
-                "standard-ebooks", "feedbooks", "unglue-it" -> {
-                    val feed = fetchText(source.url)
-                    if (!feed.ok) emptyList()
-                    else {
-                        val parsed = parseOpds(feed.text, source.name, source.url)
-                        val template = parsed.searchTemplate
-                        if (template != null) {
-                            val searchFeed = fetchText(expandOpdsSearchTemplate(template, query))
-                            if (searchFeed.ok) parseOpds(searchFeed.text, source.name, source.url).results
-                            else parsed.results.filter { it.title.contains(query, true) }
-                        } else parsed.results.filter {
-                            it.title.contains(query, true) || it.author.contains(query, true)
-                        }
-                    }
-                }
-                else -> when (source.kind) {
-                    SourceKind.OPDS -> {
-                        val feed = fetchText(source.url)
-                        if (!feed.ok) emptyList()
-                        else {
-                            val parsed = parseOpds(feed.text, source.name, source.url)
-                            val template = parsed.searchTemplate
-                            if (template != null) {
-                                val searchFeed = fetchText(expandOpdsSearchTemplate(template, query))
-                                if (searchFeed.ok) parseOpds(searchFeed.text, source.name, source.url).results
-                                else parsed.results
-                            } else parsed.results.filter {
-                                it.title.contains(query, true) || it.author.contains(query, true)
-                            }
-                        }
-                    }
-                    SourceKind.RSS -> {
-                        val feed = fetchText(source.url)
-                        if (!feed.ok) emptyList()
-                        else parseRss(feed.text, source.name, source.url).filter {
-                            it.title.contains(query, true) || it.author.contains(query, true)
-                        }
-                    }
-                    else -> emptyList()
+        try {
+            val outcome = withTimeoutOrNull(30_000) { searchOneSourceInner(source, query) }
+            outcome ?: SourceSearchOutcome(source, error =
+                "${source.name} took too long to answer and was skipped.")
+        } catch (e: Exception) {
+            SourceSearchOutcome(source,
+                error = sourceErrorMessage(source.name, null, e))
+        }
+    }
+
+private fun searchOneSourceInner(source: BookSource, query: String): SourceSearchOutcome {
+    fun outcome(results: List<SourceResult>, status: Int? = 200) =
+        SourceSearchOutcome(source, results,
+            if (results.isEmpty()) sourceErrorMessage(source.name, status, null)
+            else "")
+    return when (source.builtinKey) {
+        "gutenberg" -> {
+            val fetched = fetchSearchText(searchUrlFor(source, query)!!)
+            outcome(if (fetched.ok) parseGutendex(fetched.text) else emptyList(),
+                fetched.status)
+        }
+        "librivox" -> {
+            // LibriVox title search needs a near-exact title and
+            // answers 404 for partials; fall back to author search.
+            val byTitle = fetchSearchText(searchUrlFor(source, query)!!)
+            if (byTitle.ok) outcome(parseLibriVox(byTitle.text), byTitle.status)
+            else {
+                val byAuthor = fetchSearchText(
+                    "https://librivox.org/api/feed/audiobooks/?format=json&extended=1&author=" +
+                        percentEncode(query.trim()))
+                outcome(if (byAuthor.ok) parseLibriVox(byAuthor.text)
+                    else emptyList(), byAuthor.status)
+            }
+        }
+        "open-library" -> {
+            val fetched = fetchSearchText(searchUrlFor(source, query)!!)
+            outcome(if (fetched.ok) parseOpenLibrary(fetched.text) else emptyList(),
+                fetched.status)
+        }
+        "wikisource" -> {
+            val fetched = fetchSearchText(searchUrlFor(source, query)!!)
+            outcome(if (fetched.ok) parseWikisource(fetched.text) else emptyList(),
+                fetched.status)
+        }
+        "standard-ebooks", "feedbooks", "unglue-it" -> {
+            val feed = fetchSearchText(source.url)
+            if (!feed.ok) outcome(emptyList(), feed.status)
+            else {
+                val parsed = parseOpds(feed.text, source.name, source.url)
+                val template = parsed.searchTemplate
+                if (template != null) {
+                    val searchFeed = fetchSearchText(
+                        expandOpdsSearchTemplate(template, query))
+                    outcome(if (searchFeed.ok)
+                        parseOpds(searchFeed.text, source.name, source.url).results
+                    else parsed.results.filter { it.title.contains(query, true) },
+                        searchFeed.status)
+                } else outcome(parsed.results.filter {
+                    it.title.contains(query, true) || it.author.contains(query, true)
+                })
+            }
+        }
+        else -> when (source.kind) {
+            SourceKind.OPDS -> {
+                val feed = fetchSearchText(source.url)
+                if (!feed.ok) outcome(emptyList(), feed.status)
+                else {
+                    val parsed = parseOpds(feed.text, source.name, source.url)
+                    val template = parsed.searchTemplate
+                    if (template != null) {
+                        val searchFeed = fetchSearchText(
+                            expandOpdsSearchTemplate(template, query))
+                        outcome(if (searchFeed.ok)
+                            parseOpds(searchFeed.text, source.name, source.url).results
+                        else parsed.results, searchFeed.status)
+                    } else outcome(parsed.results.filter {
+                        it.title.contains(query, true) ||
+                            it.author.contains(query, true)
+                    })
                 }
             }
-        }.getOrDefault(emptyList())
-        source to results
+            SourceKind.RSS -> {
+                val feed = fetchSearchText(source.url)
+                outcome(if (feed.ok) parseRss(feed.text, source.name, source.url)
+                    .filter {
+                        it.title.contains(query, true) ||
+                            it.author.contains(query, true)
+                    } else emptyList(), feed.status)
+            }
+            else -> outcome(emptyList())
+        }
     }
+}
 
 fun parseWikisource(json: String): List<SourceResult> {
     // MediaWiki list=search results: {"query":{"search":[{"title":...}]}}
@@ -129,8 +171,10 @@ fun SourcesHost(vm: AppViewModel, state: LibraryState, onBack: () -> Unit) {
     var sources by remember { mutableStateOf(loadSources(context)) }
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
-    var results by remember { mutableStateOf<List<SourceResult>>(emptyList()) }
+    var outcomes by remember { mutableStateOf<List<SourceSearchOutcome>>(emptyList()) }
+    var pendingSources by remember { mutableStateOf<List<String>>(emptyList()) }
     var searched by remember { mutableStateOf(false) }
+    val results = outcomes.flatMap { it.results }
     var showManage by remember { mutableStateOf(false) }
     var browseSource by remember { mutableStateOf<BookSource?>(null) }
     var downloading by remember { mutableStateOf<String?>(null) }
@@ -144,14 +188,25 @@ fun SourcesHost(vm: AppViewModel, state: LibraryState, onBack: () -> Unit) {
         if (result.downloadUrl.isBlank()) return
         downloading = result.downloadUrl
         scope.launch {
-            val fetched = withContext(Dispatchers.IO) {
+            var fetched = withContext(Dispatchers.IO) {
                 runCatching { fetch(result.downloadUrl, 200 * 1024 * 1024) }.getOrNull()
+            }
+            var format = result.format
+            // Public-domain archive items: EPUB first; the generated
+            // text PDF is only a fallback when no EPUB exists (A56).
+            if (fetched == null || !fetched.ok) {
+                archivePdfFallbackUrl(result.downloadUrl)?.let { pdfUrl ->
+                    fetched = withContext(Dispatchers.IO) {
+                        runCatching { fetch(pdfUrl, 200 * 1024 * 1024) }.getOrNull()
+                    }
+                    if (fetched?.ok == true) format = "PDF"
+                }
             }
             downloading = null
             if (fetched == null || !fetched.ok) {
                 vm.message.value = "That download did not finish."
             } else {
-                val ext = result.format.lowercase().ifBlank { "epub" }
+                val ext = format.lowercase().ifBlank { "epub" }
                 val filename = result.title.replace(Regex("[^A-Za-z0-9 ]"), "").trim()
                     .ifBlank { "book" } + "." + ext
                 vm.importBytes(filename, fetched.body, result.downloadUrl)
@@ -192,41 +247,90 @@ fun SourcesHost(vm: AppViewModel, state: LibraryState, onBack: () -> Unit) {
             )
         } else {
             Column(Modifier.padding(padding).fillMaxSize()) {
+                fun runSearch() {
+                    val q = query.trim()
+                    if (q.isBlank() || searching) return
+                    searching = true; searched = true
+                    outcomes = emptyList()
+                    val enabled = sources.enabledSources()
+                        .filter { it.kind != SourceKind.WEBSITE }
+                    pendingSources = enabled.map { it.name }
+                    scope.launch {
+                        // Results appear per source as each answers; one
+                        // slow or broken source never blocks the rest.
+                        enabled.map { source ->
+                            async {
+                                val outcome = searchOneSource(source, q)
+                                outcomes = outcomes + outcome
+                                pendingSources = pendingSources - source.name
+                            }
+                        }.awaitAll()
+                        searching = false
+                    }
+                }
                 Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = query, onValueChange = { query = it },
                         placeholder = { Text("Title or author") }, singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onSearch = { runSearch() }),
                         modifier = Modifier.weight(1f)
                     )
                     Button(
                         enabled = query.isNotBlank() && !searching,
-                        onClick = {
-                            searching = true; searched = true
-                            scope.launch {
-                                val enabled = sources.enabledSources()
-                                    .filter { it.kind != SourceKind.WEBSITE }
-                                val all = enabled.map { async { searchOneSource(it, query) } }
-                                    .awaitAll()
-                                results = all.flatMap { it.second }
-                                searching = false
-                            }
-                        }
+                        onClick = { runSearch() }
                     ) { Text(if (searching) "Searching…" else "Search") }
                 }
                 Text(
                     "Searching ${sources.enabledSources().size} legal free sources. " +
-                        "Borrow-only books are labelled and open in Libby or the library.",
+                        "Borrow-only books are labelled; add one to your shelf to borrow and read it online inside One Shelf.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
                 if (searching) LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
+                if (searched) {
+                    Column(Modifier.padding(horizontal = 16.dp)) {
+                        if (pendingSources.isNotEmpty())
+                            Text("Still asking: ${pendingSources.joinToString(", ")}…",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 13.sp)
+                        outcomes.forEach { outcome ->
+                            Text(
+                                when {
+                                    outcome.results.isNotEmpty() ->
+                                        "${outcome.source.name}: ${outcome.results.size} found"
+                                    outcome.error.isNotBlank() -> outcome.error
+                                    else -> "${outcome.source.name}: no matches"
+                                },
+                                color = if (outcome.error.isNotBlank() &&
+                                    outcome.results.isEmpty())
+                                    MaterialTheme.colorScheme.error else ShelfTeal,
+                                fontSize = 13.sp)
+                        }
+                        if (!searching && results.isNotEmpty())
+                            Text("${results.size} books found. Tap Download to shelf to keep one offline.",
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(top = 6.dp))
+                    }
+                }
                 LazyColumn(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     if (searched && !searching && results.isEmpty()) {
-                        item { Text("Nothing found. Try a shorter title or the author's last name.") }
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Nothing found for \"$query\" in the sources above. " +
+                                    "Try a shorter title or the author's last name.")
+                                OutlinedButton(onClick = {
+                                    query = ""; searched = false
+                                    outcomes = emptyList()
+                                }) { Text("Clear search") }
+                            }
+                        }
                     }
                     items(results, key = { it.sourceName + it.downloadUrl + it.title }) { result ->
                         Card(Modifier.fillMaxWidth()) {
@@ -251,13 +355,24 @@ fun SourcesHost(vm: AppViewModel, state: LibraryState, onBack: () -> Unit) {
                                 }
                                 Spacer(Modifier.height(8.dp))
                                 if (result.borrowOnly) {
-                                    OutlinedButton(onClick = {
-                                        val pkg = "com.overdrive.mobile.android.libby"
-                                        val intent = context.packageManager
-                                            .getLaunchIntentForPackage(pkg)
-                                            ?: Intent(Intent.ACTION_VIEW, Uri.parse(result.downloadUrl))
-                                        runCatching { context.startActivity(intent) }
-                                    }) { Text("Borrow in Libby") }
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Button(onClick = {
+                                            vm.addBorrowed(result.title, result.author,
+                                                result.downloadUrl, result.coverUrl)
+                                        }) { Text("Add borrowed book to shelf") }
+                                        Text(
+                                            "Borrowed books read online inside One Shelf. " +
+                                                "They are not downloaded.",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        OutlinedButton(onClick = {
+                                            val pkg = "com.overdrive.mobile.android.libby"
+                                            val intent = context.packageManager
+                                                .getLaunchIntentForPackage(pkg)
+                                                ?: Intent(Intent.ACTION_VIEW, Uri.parse(result.downloadUrl))
+                                            runCatching { context.startActivity(intent) }
+                                        }) { Text("Borrow in Libby") }
+                                    }
                                 } else {
                                     Button(
                                         enabled = downloading == null,

@@ -8,14 +8,15 @@ data class FetchResult(val status: Int, val body: ByteArray, val finalUrl: Strin
     val ok: Boolean get() = status in 200..299
 }
 
-fun fetch(url: String, maxBytes: Int = 8 * 1024 * 1024): FetchResult {
+fun fetch(url: String, maxBytes: Int = 8 * 1024 * 1024,
+          connectTimeoutMs: Int = 20_000, readTimeoutMs: Int = 30_000): FetchResult {
     var current = url
     var redirects = 0
     while (true) {
         val connection = URL(current).openConnection() as HttpURLConnection
         connection.instanceFollowRedirects = false
-        connection.connectTimeout = 20_000
-        connection.readTimeout = 30_000
+        connection.connectTimeout = connectTimeoutMs
+        connection.readTimeout = readTimeoutMs
         connection.setRequestProperty("User-Agent", "OneShelf/1.0 (personal reader)")
         connection.setRequestProperty("Accept", "*/*")
         val status = connection.responseCode
@@ -47,3 +48,7 @@ fun fetch(url: String, maxBytes: Int = 8 * 1024 * 1024): FetchResult {
 }
 
 fun fetchText(url: String): FetchResult = fetch(url, 4 * 1024 * 1024)
+
+/** Search fetches fail fast so one slow source cannot stall the rest. */
+fun fetchSearchText(url: String): FetchResult =
+    fetch(url, 4 * 1024 * 1024, connectTimeoutMs = 10_000, readTimeoutMs = 15_000)
