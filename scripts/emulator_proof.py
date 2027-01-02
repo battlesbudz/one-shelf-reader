@@ -474,6 +474,7 @@ KNOWN_TITLES = ["The Clockwork Harbor", "The Long Voyage", "Zebra Tales",
 def shelf_title_order_all():
     for _ in range(3):
         swipe(540, 900, 540, 1900, 900)
+    swipe(540, 1500, 540, 1150, 600)
     order = []
     for _ in range(4):
         for title in shelf_title_order():
