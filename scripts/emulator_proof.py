@@ -477,7 +477,7 @@ def shelf_title_order_all():
         for title in shelf_title_order():
             if title not in order:
                 order.append(title)
-        scroll_up(1)
+        swipe(540, 1900, 540, 900, 900)
         time.sleep(2)
     swipe(540, 900, 540, 1900)
     time.sleep(2)
@@ -1036,6 +1036,12 @@ def run_flows():
                ("archive" in texts or "borrow" in texts
                 or "log in" in texts or "harry" in texts) else "FAIL",
                "Archive.org page inside One Shelf; no account used")
+        for _ in range(5):
+            if screen_has("Dark pages", exact=True):
+                break
+            if screen_has("Controls", exact=True):
+                tap_text("Controls", timeout=30, exact=True)
+                time.sleep(1)
         tap_text("Dark pages", timeout=60, exact=True)
         time.sleep(3)
         dark_shot = screenshot("74-borrowed-wrapper-dark")
