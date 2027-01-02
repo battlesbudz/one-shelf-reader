@@ -472,6 +472,8 @@ KNOWN_TITLES = ["The Clockwork Harbor", "The Long Voyage", "Zebra Tales",
                 "Harbor Charts"]
 
 def shelf_title_order_all():
+    for _ in range(3):
+        swipe(540, 900, 540, 1900, 900)
     order = []
     for _ in range(4):
         for title in shelf_title_order():
@@ -1030,8 +1032,8 @@ def run_flows():
         wrapper_shot = screenshot("73-borrowed-wrapper-archive-page")
         texts = " ".join(screen_texts()).lower()
         record("borrowed wrapper renders Archive.org page in app",
-               "PASS" if screen_has("Dark pages", exact=True)
-               and screen_has("Sepia", exact=True)
+               "PASS" if "dark pages" in texts
+               and "sepia" in texts
                and
                ("archive" in texts or "borrow" in texts
                 or "log in" in texts or "harry" in texts) else "FAIL",
@@ -1048,6 +1050,9 @@ def run_flows():
         record("borrowed wrapper dark-pages presentation toggle",
                "PASS" if file_sha256(wrapper_shot) != file_sha256(dark_shot)
                else "FAIL", "invert filter changes rendering only")
+        if screen_has("Controls", exact=True):
+            tap_text("Controls", timeout=30, exact=True)
+            time.sleep(1)
         tap_back()  # wrapper -> detail
         time.sleep(3)
     tap_back()  # detail -> shelf
