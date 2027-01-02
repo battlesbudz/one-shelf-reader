@@ -919,7 +919,11 @@ def run_flows():
     tap_back()  # voices -> shelf
 
     # --- read-aloud with downloaded Piper pack: highlight advances ---
-    open_book_detail()
+    if screen_has("Continue", exact=True):
+        tap_text("Continue", timeout=60, exact=True)
+        time.sleep(3)
+    else:
+        open_book_detail()
     tap_text("Read aloud", timeout=60, exact=True)
     speaking = wait_text("Stop voice", timeout=90, exact=True)
     first = screenshot("26-read-aloud-highlight-1")
