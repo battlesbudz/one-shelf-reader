@@ -473,8 +473,7 @@ KNOWN_TITLES = ["The Clockwork Harbor", "The Long Voyage", "Zebra Tales",
 
 def shelf_title_order_all():
     for _ in range(3):
-        swipe(540, 900, 540, 1900, 900)
-    swipe(540, 1500, 540, 1150, 600)
+        swipe(540, 1600, 540, 2250, 900)
     order = []
     for _ in range(4):
         for title in shelf_title_order():
@@ -932,7 +931,7 @@ def run_flows():
            "Stop voice state shown; highlight screenshot changed "
            "between captures; audible output not capturable here")
     if screen_has("Stop voice", exact=True):
-        tap_text("Stop voice", timeout=60, exact=True)
+        tap_text("Stop voice", timeout=15, exact=True, required=False)
         time.sleep(2)
     tap_back()  # reader -> detail
     tap_back()  # detail -> shelf
